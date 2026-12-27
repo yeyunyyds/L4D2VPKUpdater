@@ -125,8 +125,7 @@ static void args() {
       continue;
     check(bool(h), "无法访问指定进程");
     if (isGame) {
-      check(image(h.get()) ==
-                fold((root / "left4dead2.exe").generic_u8string()),
+      check(fs::equivalent(image(h.get()), root / "left4dead2.exe"),
             "游戏 PID 路径不符");
       session = identify(h.get());
     }
