@@ -23,11 +23,11 @@ static string identify(HANDLE process) {
          std::to_string(created.dwHighDateTime) + "-" +
          std::to_string(created.dwLowDateTime);
 }
-static string image(HANDLE process) {
+static fs::path image(HANDLE process) {
   wchar_t name[32768];
   DWORD n = 32768;
   check(QueryFullProcessImageNameW(process, 0, name, &n), "进程路径读取失败");
-  return fold(fs::path(name).generic_u8string());
+  return fs::path(name);
 }
 static bool busy(const std::vector<string> &wait, bool discover = false) {
   bool running = false;
@@ -53,7 +53,7 @@ static bool busy(const std::vector<string> &wait, bool discover = false) {
       if (!process && GetLastError() == ERROR_INVALID_PARAMETER)
         continue;
       check(bool(process), "无法确认进程 " + path);
-      if (image(process.get()) != fold(local(path).generic_u8string()))
+      if (!fs::equivalent(image(process.get()), local(path)))
         continue;
       running = true;
       if (discover && session.empty()) {

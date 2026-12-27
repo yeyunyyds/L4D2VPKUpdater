@@ -55,6 +55,10 @@ def window(process, control):
             text = c.create_unicode_buffer(256)
             user.GetWindowTextW(w.HWND(handle), text, 256)
             labels.add(text.value)
+            body = user.GetDlgItem(handle, 65535)
+            if body:
+                user.SendMessageW(w.HWND(body), 13, 256, text)
+                labels.add(text.value)
         if pid.value == process.pid and user.GetDlgItem(handle, control):
             found.append(handle)
         return True
