@@ -1,0 +1,24 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A Win32
+      - run: cmake --build build --config Release --parallel
+      - run: python tests/windows.py build/Release/Updater.exe build/Release/fixture.exe demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Updater-Win32-demo
+          path: demo
+      - run: ctest --test-dir build -C Release --output-on-failure
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure
