@@ -14,7 +14,13 @@ jobs:
         with:
           name: Updater-Win32-demo
           path: demo
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Windows tests
+        run: |
+          ctest --test-dir build -C Release --output-on-failure | Tee-Object -Variable output
+          if ($LASTEXITCODE) {
+            Write-Output "::error::$($output -join ' | ')"
+            exit 1
+          }
   core:
     runs-on: ubuntu-latest
     steps:

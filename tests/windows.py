@@ -45,11 +45,16 @@ user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
 def window(process, control):
     found = []
+    labels = set()
 
     @callback
     def visit(handle, _):
         pid = w.DWORD()
         user.GetWindowThreadProcessId(handle, c.byref(pid))
+        if pid.value == process.pid:
+            text = c.create_unicode_buffer(256)
+            user.GetWindowTextW(w.HWND(handle), text, 256)
+            labels.add(text.value)
         if pid.value == process.pid and user.GetDlgItem(handle, control):
             found.append(handle)
         return True
@@ -61,7 +66,7 @@ def window(process, control):
         if process.poll() is not None:
             break
         time.sleep(0.05)
-    raise RuntimeError(f"Missing control {control}, return code {process.poll()}")
+    raise RuntimeError(f"Missing control {control} in {labels}, return code {process.poll()}")
 
 
 def click(process, control):
