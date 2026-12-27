@@ -1,0 +1,32 @@
+# 第三方配置
+
+每个项目在 VPKUpdater/config 下提供一份 UTF-8 JSON。文件名去扩展名并转小写作为唯一标识。多个项目可共享一个 Workshop ID。以下路径与 ID 均为示例。
+
+```json
+{
+  "name": "LDB",
+  "workshopId": "1234567890",
+  "version": {"type":"fileVersion","local":"LDB.exe","remote":"release/bridge.exe"},
+  "files": [
+    {"source":"release/bridge.exe","target":"LDB.exe"},
+    {"source":"release/resources/","target":"LDB/resources/"}
+  ],
+  "waitFor": ["LDB.exe"],
+  "checksum": "SHA256SUMS",
+  "options": {"rollback":true,"onFailure":"continue"}
+}
+```
+
+仅 name、workshopId、files 必填。ID 为正十进制字符串。省略 version 时，使用第一条显式 DLL 或 EXE 映射的文件版本。local 必须匹配显式目标。fileVersion 的 remote 可省略，提供时须匹配映射。使用 addonVersion 时只填写 type 和 local。
+
+```json
+{
+  "name": "MyPlugin",
+  "workshopId": "1234567890",
+  "files": [{"source":"plugins/MyPlugin.dll","target":"left4dead2/addons/l4n/plugins/MyPlugin.dll"}]
+}
+```
+
+source 与 checksum 相对 ZIP 根目录，target、local、waitFor 相对游戏根目录。目录两端须以 / 结尾，递归覆盖同名文件，保留其他文件。禁止路径越界、链接逃逸、写入 VPKUpdater 和目标重叠。目标名保留波浪号以防短路径别名。
+
+waitFor 追加需要等待的 EXE。默认开启回滚，关闭时失败可能留下部分安装。onFailure 默认 continue，可设 stop 停止后续项目。待恢复事务会阻止继续写入。
