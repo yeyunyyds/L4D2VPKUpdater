@@ -94,12 +94,26 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
 
     running = launch(game)
     args = [updater, "--auto", "--game-pid", str(running.pid)]
+    package = root / "left4dead2/addons/workshop/123.vpk"
+    late = package.with_name("456.vpk")
+    late_config = updater.parent / "config/late.json"
+    shutil.copyfile(updater, root / "late.exe")
+    late_config.write_text(json.dumps({"name": "Late", "workshopId": "456",
+        "files": [{"source": "new.exe", "target": "late.exe"}]}), encoding="utf8")
     first = launch(*args)
     window(first, 101)
     assert launch(*args).wait(5) == 1
     click(first, 2)
     assert first.wait(5) == 0
     assert launch(*args).wait(5) == 0
+    shutil.copyfile(package, late)
+    second = launch(*args)
+    rows = user.GetDlgItem(window(second, 101), 101)
+    assert user.SendMessageW(w.HWND(rows), 0x18B, 0, 0) == 1
+    click(second, 2)
+    assert second.wait(5) == 0
+    assert launch(*args).wait(5) == 0
+    late_config.unlink()
     manual = launch(updater)
     click(manual, 1)
     tx = updater.parent / "transactions/active"
@@ -276,3 +290,79 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     assert manager.wait(5) == 3
     assert (root / "Plugin-24").read_text() == "1.0"
     assert not tx.exists()
+
+    # A changed package during the actual game wait invalidates staged files.
+    running = launch(game)
+    manager = launch(updater)
+    panel = window(manager, 130)
+    send(user.GetDlgItem(panel, 130), 0xC, 0, c.c_wchar_p("Plugin-24"))
+    click(manager, 1)
+    window(manager, 124)
+    with zipfile.ZipFile(package, "a") as z:
+        z.writestr("during-wait.txt", "changed")
+    running.terminate()
+    running.wait(5)
+    window(manager, 6)
+    click(manager, 2)
+    assert manager.wait(5) == 3
+    assert (root / "Plugin-24").read_text() == "1.0" and not tx.exists()
+
+    # After a stop failure, retry also resumes the remaining selection.
+    stop_file = updater.parent / "config/Plugin-10.json"
+    stop = json.loads(stop_file.read_text())
+    stop["options"] = {"onFailure": "stop"}
+    stop_file.write_text(json.dumps(stop))
+    manager = launch(updater)
+    panel = window(manager, 130)
+    send(user.GetDlgItem(panel, 130), 0xC, 0, c.c_wchar_p("Plugin-1"))
+    with (root / "Plugin-10").open("rb"):
+        click(manager, 1)
+        window(manager, 6)
+        assert (root / "Plugin-11").read_text() == "1.0"
+    click(manager, 6)
+    assert manager.wait(15) == 0
+    for index in range(10, 20):
+        assert (root / f"Plugin-{index}").read_text().strip() == "2.0.1"
+
+    invalid.write_text("{")
+    manager = launch(updater)
+    panel = window(manager, 130)
+    invalid.unlink()
+    send(user.GetDlgItem(panel, 104), 0xF5)
+    click(manager, 2)
+    assert manager.wait(5) == 0
+
+    prefs.write_bytes(b'{"projects":{"bridge":{"disabled":"invalid"}}}')
+    original = prefs.read_bytes()
+    assert launch(updater, "--auto").wait(5) == 3
+    assert prefs.read_bytes() == original
+    manager = launch(updater)
+    window(manager, 6)
+    click(manager, 2)
+    assert manager.wait(5) == 3 and prefs.read_bytes() == original
+    manager = launch(updater)
+    click(manager, 6)
+    window(manager, 130)
+    click(manager, 2)
+    assert manager.wait(5) == 0
+    assert prefs.with_suffix(".json.bak").read_bytes() == original
+    assert isinstance(json.loads(prefs.read_text()), dict)
+
+    # Do not remove a new file modified externally during recovery.
+    tx.mkdir(parents=True)
+    added = root / "added.bin"
+    added.write_bytes(b"new")
+    journal = {"rollback": True, "wait": [], "files": [{"target": "added.bin",
+               "before": "", "after": hashlib.sha256(b"new").hexdigest()}]}
+    (tx / "journal.json").write_text(json.dumps(journal))
+    running = launch(game)
+    recovery = launch(updater, "--auto")
+    click(recovery, 6)
+    window(recovery, 124)
+    added.write_bytes(b"external")
+    running.terminate()
+    running.wait(5)
+    window(recovery, 140)
+    click(recovery, 2)
+    assert recovery.wait(5) == 5
+    assert added.read_bytes() == b"external" and (tx / "journal.json").exists()

@@ -116,7 +116,8 @@ static void cleanup() {
   if (fs::is_empty(transaction().parent_path()))
     fs::remove(transaction().parent_path());
 }
-static void apply(Json &journal, bool undo) {
+static void apply(Json &journal, bool undo,
+                  const VerifiedPackage &verify = {}) {
   auto dir = transaction();
   auto wait = journal.at("wait").get<std::vector<string>>();
   auto &entries = journal.at("files");
@@ -133,6 +134,7 @@ static void apply(Json &journal, bool undo) {
           "外部文件变化 " + dest.u8string());
     check(idle(wait), "进程重新启动");
     if (wanted.empty()) {
+      check(digest(local(e.at("target"))) == current, "回滚前文件已变化");
       check(undo && fs::remove(dest), "无法移除新增文件");
       continue;
     }
@@ -145,6 +147,8 @@ static void apply(Json &journal, bool undo) {
     check(digest(tmp) == wanted && digest(local(e.at("target"))) == current,
           "文件已变化");
     check(idle(wait), "进程重新启动");
+    if (verify)
+      verify();
     check(digest(local(e.at("target"))) == current, "文件已变化");
     moveFile(tmp, dest);
     check(digest(dest) == wanted, "安装校验失败");
@@ -174,8 +178,9 @@ int recover() {
   cleanup();
   return 0;
 }
-int install(const Config &config, Archive &archive, const string &expected,
-            const fs::path &configFile, const string &originalConfig) {
+int install(const Config &config, const VerifiedPackage &verify,
+            const string &expected, const fs::path &configFile,
+            const string &originalConfig) {
   auto dir = transaction();
   check(!fs::exists(dir), "有待恢复的事务");
   fs::create_directories(dir);
@@ -186,6 +191,7 @@ int install(const Config &config, Archive &archive, const string &expected,
     uintmax_t required = 0;
     std::vector<string> order;
     {
+      auto &archive = verify();
       auto sums = config.checksum.empty()
                       ? Files{}
                       : checksums(archive.read(config.checksum, 4 << 20));
@@ -219,6 +225,9 @@ int install(const Config &config, Archive &archive, const string &expected,
       cleanup();
       return 0;
     }
+    // idle releases package locks during a wait. Reopen and verify before
+    // committing.
+    verify();
     stage(L"正在检查并备份");
     for (size_t i = 0; i < order.size(); ++i) {
       auto dest = local(order[i]);
@@ -245,7 +254,7 @@ int install(const Config &config, Archive &archive, const string &expected,
   }
   try {
     stage(L"正在安装");
-    apply(journal, false);
+    apply(journal, false, verify);
   } catch (const std::exception &error) {
     if (!config.rollback)
       throw;

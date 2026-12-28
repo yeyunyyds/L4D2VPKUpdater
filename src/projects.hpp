@@ -13,7 +13,8 @@ struct Project {
   fs::path file, package;
   std::unique_ptr<Config> config;
   bool error = false, selected = false, available = false, conflict = false;
-  bool disabled = false, ignored = false;
+  bool disabled = false, ignored = false, missingPackage = false,
+       scanFailed = false;
   string name() const { return config ? config->name : key; }
 };
 using Projects = std::vector<Project>;

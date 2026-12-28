@@ -1,6 +1,7 @@
 #pragma once
 #include "core.hpp"
 #include <fstream>
+#include <functional>
 #include <windows.h>
 extern fs::path root, home;
 inline std::wstring wide(const string &s) { return fs::u8path(s).wstring(); }
@@ -17,5 +18,6 @@ struct RolledBack : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 void stage(const wchar_t *);
-int install(const Config &, Archive &, const string &, const fs::path &,
-            const string &);
+using VerifiedPackage = std::function<Archive &()>;
+int install(const Config &, const VerifiedPackage &, const string &,
+            const fs::path &, const string &);
