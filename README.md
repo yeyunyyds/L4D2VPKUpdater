@@ -53,3 +53,9 @@ Left 4 Dead 2/
 | 理解会话去重、偏好与事务恢复 | [运行与恢复](docs/ARCHITECTURE.md) |
 
 CI 使用模拟进程验证安装和唤醒。实际 Steam 分发、L4N 加载以及 LDB 退出时序仍需在游戏中验证。
+
+## 开源许可
+
+本项目的原创代码和文档采用 [MIT License](LICENSE)，包括更新器和 L4N 启动插件。允许商业使用、修改和再分发。分发副本或实质性部分时，请保留版权及许可声明。
+
+第三方组件保留各自的[版权和许可声明](THIRD_PARTY_NOTICES.md)。Windows 构建配置将两份文本分别嵌入 EXE 和 DLL 的 RCDATA 资源 201 和 202，方便单文件分发。

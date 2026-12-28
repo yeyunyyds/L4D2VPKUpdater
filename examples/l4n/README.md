@@ -37,3 +37,5 @@ ctest --test-dir wake -C Release --output-on-failure
 仅复制 wake/Release/VPKUpdaterLauncher.dll。测试在构建目录生成模拟游戏及模拟更新器，请勿将构建目录设为实际游戏目录。GitHub Actions 的 VPKUpdaterLauncher-Win32 产物仅包含插件。
 
 接口来自 [Sisurtic/L4N-Plugins](https://github.com/Sisurtic/L4N-Plugins/blob/a0659bb5fbf2a690fec105342389611d6b7b26b3/include/l4n_plugin.h)，使用 [MIT 许可](vendor/LICENSE)。
+
+启动插件原创代码采用[项目 MIT 许可](../../LICENSE)。独立构建时请保留仓库根目录的许可文件、第三方声明、`licenses.cmake` 和 `licenses.rc.in`。
