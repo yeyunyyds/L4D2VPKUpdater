@@ -1,41 +1,55 @@
 # L4D2VPKUpdater
 
-单文件 Windows 更新器，从本地 Workshop 下载目录检查多个已安装项目，用户确认后等游戏与桥自然退出，再替换文件。无后台服务。
+Windows 下的 Left 4 Dead 2 本地更新器。它从 Steam 已下载的工坊包中查找 L4N 插件、LDB 等程序的新版本。你确认后，更新器会等游戏和配置指定的程序退出，再替换文件。检查结束后进程退出，无需后台服务。
 
-## 在 Windows 上试用
+[下载构建产物](https://github.com/yeyunyyds/L4D2VPKUpdater/actions/workflows/build.yml?query=branch%3Amain) · [开发者接入](docs/DEVELOPMENT.md) · [配置参考](docs/CONFIGURATION.md) · [L4N 唤醒插件](examples/l4n/README.md)
 
-1. 在 GitHub Actions 的 Build and test 运行页面下载 Updater-Win32-demo，解压到独立空目录。里面的 left4dead2.exe 和 bridge.exe 是测试替身，整套目录仅供模拟测试。
-2. 双击 VPKUpdater/Updater.exe，应显示 Bridge 1.0.0.0 → 2.0.0.0。
-3. 点击“退出游戏后更新”。重新打开管理界面，应显示 2.0.0.0 和“无更新”。
-4. 如要试等待流程，重新解压到新目录，先运行模拟 left4dead2.exe。它将在 60 秒后自行退出。
+## 安装
 
-## 实际接入
+打开上方构建页面，选择 `main` 最近一次成功的运行，在 **Artifacts** 下载所需压缩包。下载可能需要登录 GitHub。
 
-只取 VPKUpdater/Updater.exe，放入游戏根目录下的 VPKUpdater 文件夹。为每个已安装项目提供自己的 config/*.json。真实 Steam 分发与游戏退出时序需实机验证。
+| 构建产物 | 适用场景 | 复制到游戏目录的文件 |
+| --- | --- | --- |
+| `Updater-Win32-demo` | 手动检查或由其他程序唤醒 | 只取 `VPKUpdater/Updater.exe` |
+| `VPKUpdaterLauncher-Win32` | 已有 32 位 L4N，希望随游戏启动检查 | 将 `VPKUpdaterLauncher.dll` 放入 `bin/neko/plugins/` |
 
-- [第三方配置示例](docs/CONFIGURATION.md)
-- [命令行与更新包](docs/PROTOCOL.md)
-- [运行与恢复](docs/ARCHITECTURE.md)
+> **不要把演示包整体解压到游戏目录。** 其中的 `left4dead2.exe` 和 `bridge.exe` 是测试程序。若装过旧版 `L4NWake.dll`，请在游戏关闭时移除旧文件，只保留新插件。
 
-## 编译
+1. 找到包含 `left4dead2.exe` 的游戏根目录，按下图放置文件。所有项目共用一份更新器。
+2. 首次安装插件或程序时，将作者提供的项目 JSON 放进 `VPKUpdater/config/`，并订阅对应工坊项目。更新器只更新已安装的项目。
+3. 等 Steam 下载完成后，双击 `Updater.exe` 确认项目名和版本。已有 LDB 或其他唤醒方时可省略启动插件。
 
-使用 Visual Studio 2022、Windows SDK、CMake 3.20+ 和 Python 3。首次配置会下载固定摘要的 miniz 和 nlohmann/json。
-
-```powershell
-cmake -S . -B build -A Win32
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-python tests/windows.py build/Release/Updater.exe build/Release/fixture.exe demo
+```text
+Left 4 Dead 2/
+├── left4dead2.exe
+├── VPKUpdater/
+│   ├── Updater.exe
+│   └── config/
+│       └── MyPlugin.json
+├── bin/neko/plugins/VPKUpdaterLauncher.dll   （可选）
+└── left4dead2/addons/workshop/1234567890.vpk
 ```
 
-Linux 下省略 -A Win32 即可编译并运行跨平台核心测试。
+**仅使用可信作者的配置和更新包。** 更新器读取扩展名为 `.vpk` 的 ZIP 包，普通 Valve VPK 无法直接使用。配置决定哪些游戏目录文件会被覆盖。同包 SHA-256 清单可检查内容一致性，无法认证发布者身份。
 
-## 项目管理
+## 日常使用
 
-自动弹窗仅显示可更新项目，默认不抢焦点，通过任务栏闪烁提示。取消勾选即可留到下次，行末菜单可单独忽略当前版本、查看详情与更新日志、打开工坊页面。点“确认更新”后等待游戏自然退出。
+- **自动检查**　发现更新时窗口默认不抢焦点，任务栏会闪烁。可选择“下次再说”、忽略某个版本，或点“确认更新”后正常退出游戏和桥。
+- **手动管理**　按项目名、配置名或 Workshop ID 搜索。左侧勾选决定本次安装哪些项目，右侧开关控制该项目是否检查更新。全选和安装只作用于当前筛选结果，包含滚动区域内的项目。行末菜单可查看日志或恢复提醒。
+- **安装结果**　全部成功后静默退出。失败时可重试，已成功的项目不会重复安装。提示工坊包或配置变化时请重新检查。意外中断后再次打开更新器，按提示[恢复安装](docs/ARCHITECTURE.md)。
 
-批量安装耗时超过 350 毫秒时，在下一次进度刷新时显示当前项目和阶段。全部成功后静默退出。部分失败时可查看原因并重试失败项目，已成功的项目不会重复安装。若工坊包或配置发生变化，请重新检查更新。若存在未完成的安装事务，请重新打开更新器并按提示恢复。
+## 不安装游戏也能试用
 
-双击打开管理窗口。窗口位置和尺寸保存在 preferences.json 中。鼠标悬停可查看安装路径、勾选框和开关的用途。按名称、配置名或 Workshop ID 搜索，或按状态筛选。全选和安装仅作用于筛选结果中的可更新项目，包括需要滚动才能看到的项目。清空搜索可显示其他项目并恢复它们的勾选状态。右侧开关控制单个项目的自动检查。“已忽略”项目可通过行末菜单恢复提醒。缺失文件及配置错误请在管理窗口查看。
+将 `Updater-Win32-demo` 解压到独立空目录，双击其中的 `VPKUpdater/Updater.exe`。确认 Bridge 从 1.0 升到 2.0，点击“更新全部”，重新打开应显示“无更新”。如要体验等待流程，在另一份全新演示目录先运行模拟游戏，它会在 60 秒后退出。
 
-[L4N 唤醒插件示例及安装说明](examples/l4n/README.md)
+## 开发与测试
+
+| 需求 | 文档 |
+| --- | --- |
+| 接入 DLL 或 EXE、制作工坊包、构建与验收 | [开发者指南](docs/DEVELOPMENT.md) |
+| 指定映射、版本来源、校验清单和失败策略 | [项目配置](docs/CONFIGURATION.md) |
+| 从 LDB 或第三方进程调用，处理 PID 与退出码 | [公共协议](docs/PROTOCOL.md) |
+| 编译独立的 L4N 启动插件 | [插件示例](examples/l4n/README.md) |
+| 理解会话去重、偏好与事务恢复 | [运行与恢复](docs/ARCHITECTURE.md) |
+
+CI 使用模拟进程验证安装和唤醒。实际 Steam 分发、L4N 加载以及 LDB 退出时序仍需在游戏中验证。

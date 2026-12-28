@@ -1,4 +1,8 @@
-# L4N 唤醒示例
+# VPKUpdaterLauncher.dll · L4N 唤醒插件
+
+[下载构建产物](https://github.com/yeyunyyds/L4D2VPKUpdater/actions/workflows/build.yml?query=branch%3Amain) · [更新器安装](../../README.md) · [第三方接入](../../docs/DEVELOPMENT.md)
+
+升级时请先关闭游戏，移除旧版 `L4NWake.dll`，再安装 `VPKUpdaterLauncher.dll`。只保留一个启动插件。
 
 适用于 32 位 L4N 接口 v2。无需 PluginCore。将 VPKUpdaterLauncher.dll 放入已有的 L4N 安装目录，游戏根目录布局如下。
 
@@ -15,7 +19,7 @@ left4dead2/addons/workshop/数字ID.vpk
 OnGameLaunch 首次调用时启动临时线程。每 2 秒统计 workshop 顶层普通文件数，目录非空且连续 10 秒数量稳定后，用游戏根目录作为工作目录异步执行以下命令。PID 取自当前游戏进程。
 
 ```text
-VPKUpdater\\Updater.exe --auto --game-pid <PID>
+VPKUpdater\Updater.exe --auto --game-pid <PID>
 ```
 
 目录为空、读取失败或计数变化时重置稳定计时。120 秒超时后结束检查。缺少更新器时直接返回。计数仅用于估计启动时机，无法保证 Steam 同步完成。没有更新时看不到窗口。已由其他插件负责唤醒时可省略此 DLL。

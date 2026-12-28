@@ -1,5 +1,7 @@
 # 第三方配置
 
+首次接入可先看[双项目打包与唤醒示例](DEVELOPMENT.md)。以下各段 JSON 是独立示例。
+
 每个项目在 VPKUpdater/config 下提供一份 UTF-8 JSON。文件名去扩展名并转小写作为唯一标识。多个项目可共享一个 Workshop ID。以下路径与 ID 均为示例。
 
 ```json
@@ -23,13 +25,23 @@
 {
   "name": "MyPlugin",
   "workshopId": "1234567890",
-  "files": [{"source":"plugins/MyPlugin.dll","target":"left4dead2/addons/l4n/plugins/MyPlugin.dll"}]
+  "files": [{"source":"plugins/MyPlugin.dll","target":"bin/neko/plugins/MyPlugin.dll"}]
 }
 ```
 
 source 与 checksum 相对 ZIP 根目录，target、local、waitFor 相对游戏根目录。目录两端须以 / 结尾，递归覆盖同名文件，保留其他文件。禁止路径越界、链接逃逸、写入 VPKUpdater 和目标重叠。目标名保留波浪号以防短路径别名。
 
 waitFor 追加需要等待的 EXE。默认开启回滚，关闭时失败可能留下部分安装。onFailure 默认 continue，可设 stop 停止后续项目。待恢复事务会阻止继续写入。
+
+## 版本来源
+
+| type | 本地 | 包内 |
+| --- | --- | --- |
+| `fileVersion`（默认） | DLL 或 EXE 的固定文件版本 | 映射的 DLL 或 EXE |
+| `addonVersion` | DLL 或 EXE 的固定文件版本 | 根目录 `addoninfo.txt` 的 `addonVersion` |
+| `versionFile` | 显式映射的版本文本 | 映射的版本文本 |
+
+例如使用 `"version": {"type":"addonVersion","local":"LDB.exe"}` 时，包内 LDB.exe 的文件版本也必须与工坊声明的数字版本一致。同包多个程序独立发版时优先使用 `fileVersion`。版本补零、摘要清单和大小限制见[公共协议](PROTOCOL.md)。
 
 ## 独立版本文件
 
