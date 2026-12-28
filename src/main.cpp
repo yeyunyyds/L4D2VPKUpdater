@@ -143,10 +143,24 @@ static void args() {
 static bool disabled(const Json &prefs, const string &key) {
   return prefs.contains(key) && prefs.at(key).value("disabled", false);
 }
-static Projects scan(Json &prefs) {
+static Projects scan(Json &prefs, Projects *previous = nullptr) {
   Projects projects;
   auto dir = home / "config";
-  if (fs::exists(dir))
+  if (previous) {
+    for (auto &old : *previous) {
+      Project p;
+      p.key = old.key;
+      p.file = old.file;
+      p.configText = old.configText;
+      if (old.config)
+        p.config = std::make_unique<Config>(*old.config);
+      else {
+        p.error = true;
+        p.label = old.label;
+      }
+      projects.push_back(std::move(p));
+    }
+  } else if (fs::exists(dir))
     for (auto &entry : fs::directory_iterator(dir)) {
       if (!entry.is_regular_file() ||
           fold(entry.path().extension().u8string()) != ".json")
@@ -179,7 +193,16 @@ static Projects scan(Json &prefs) {
       }
   std::map<string, std::unique_ptr<Archive>> archives;
   std::map<string, string> hashes;
-  for (auto &p : projects) {
+  for (size_t i = 0; i < projects.size(); ++i) {
+    auto &p = projects[i];
+    if (previous) {
+      auto &old = previous->at(i);
+      if (old.conflict == p.conflict && !p.conflict &&
+          old.disabled == disabled(prefs, p.key)) {
+        p = std::move(old);
+        continue;
+      }
+    }
     if (!p.config || p.conflict)
       continue;
     if (disabled(prefs, p.key)) {
@@ -245,60 +268,59 @@ static int run() {
   check(prefs.is_object(), "项目偏好损坏");
   if (automatic && !session.empty() && data.value("session", "") == session)
     return 0;
-  ViewState state;
-  std::map<string, string> postponed;
-  for (;;) {
-    auto projects = scan(prefs);
-    int action = IDCANCEL;
-    Dashboard view{projects, prefs, automatic, state};
-    for (auto &p : projects)
-      if (p.available && postponed[p.key] == p.candidate)
-        p.selected = false;
-    if (!automatic || std::any_of(projects.begin(), projects.end(),
-                                  [](auto &p) { return p.available; })) {
-      action = int(DialogBoxParamW(nullptr, MAKEINTRESOURCEW(100), nullptr,
-                                   dialog, reinterpret_cast<LPARAM>(&view)));
-      check(action != -1, "界面初始化失败");
-    }
-    postponed.clear();
-    for (auto &p : projects)
-      if (p.available && !p.selected)
-        postponed[p.key] = p.candidate;
+  auto persist = [&] {
     if (!prefs.empty())
       data["projects"] = prefs;
     if (data != saved) {
       save(file, data.dump(2));
       saved = data;
     }
-    if (action >= 102 && action <= 104)
-      continue;
-    if (action == IDOK)
-      for (auto &p : projects)
-        if (p.selected && p.available) {
-          int result = 0;
-          try {
-            check(load(p.file) == p.configText && digest(p.package) == p.hash &&
-                      installedVersion(local(p.config->main), p.config->text) ==
-                          p.installed,
-                  "配置、安装或包已变化，请重新检查");
-            pending =
-                wide(p.name() + "   " + p.installed + " → " + p.candidate);
-            result = install(*p.config, p.package, p.hash, p.candidate, p.file,
-                             p.configText);
-          } catch (const std::exception &e) {
-            report(p.key + "\n" + e.what());
-            result = fs::exists(home / "transactions" / "active") ? 5 : 3;
-          }
-          status = std::max(status, result);
-          if (cancelled || result == 5 || (result && p.config->stop))
-            break;
-        }
-    if (automatic && !session.empty() && !status && !cancelled) {
-      data["session"] = session;
-      save(file, data.dump(2));
-    }
-    return status;
+  };
+  auto projects = scan(prefs);
+  int action = IDCANCEL;
+  Dashboard view{projects, prefs, automatic, [&](bool toggle) {
+                   std::map<string, string> postponed;
+                   for (auto &p : projects)
+                     if (p.available && !p.selected)
+                       postponed[p.key] = p.candidate;
+                   persist();
+                   projects = scan(prefs, toggle ? &projects : nullptr);
+                   for (auto &p : projects)
+                     if (p.available && postponed[p.key] == p.candidate)
+                       p.selected = false;
+                 }};
+  if (!automatic || std::any_of(projects.begin(), projects.end(),
+                                [](auto &p) { return p.available; })) {
+    action = int(DialogBoxParamW(nullptr, MAKEINTRESOURCEW(100), nullptr,
+                                 dialog, reinterpret_cast<LPARAM>(&view)));
+    check(action != -1, "界面初始化失败");
   }
+  persist();
+  if (action == IDOK)
+    for (auto &p : projects)
+      if (p.selected && p.available) {
+        int result = 0;
+        try {
+          check(load(p.file) == p.configText && digest(p.package) == p.hash &&
+                    installedVersion(local(p.config->main), p.config->text) ==
+                        p.installed,
+                "配置、安装或包已变化，请重新检查");
+          pending = wide(p.name() + "   " + p.installed + " → " + p.candidate);
+          result = install(*p.config, p.package, p.hash, p.candidate, p.file,
+                           p.configText);
+        } catch (const std::exception &e) {
+          report(p.key + "\n" + e.what());
+          result = fs::exists(home / "transactions" / "active") ? 5 : 3;
+        }
+        status = std::max(status, result);
+        if (cancelled || result == 5 || (result && p.config->stop))
+          break;
+      }
+  if (automatic && !session.empty() && !status && !cancelled) {
+    data["session"] = session;
+    save(file, data.dump(2));
+  }
+  return status;
 }
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

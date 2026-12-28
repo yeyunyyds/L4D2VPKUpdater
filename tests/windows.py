@@ -179,6 +179,26 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     panel = window(manager, 130)
     rows = user.GetDlgItem(panel, 101)
     assert send(rows, 0x18B) == 27
+    for control, expected in [(104, "检查更新"), (2, "关闭")]:
+        label = c.create_unicode_buffer(64)
+        send(user.GetDlgItem(panel, control), 13, 64, label)
+        assert label.value == expected
+
+    # Verify that both operations preserve the original HWND and scroll offset.
+    send(rows, 0x197, 8)  # LB_SETTOPINDEX
+    send(user.GetDlgItem(panel, 104), 0xF5)
+    assert user.GetDlgItem(panel, 101) == rows
+    assert send(rows, 0x18E) == 8
+    rect = w.RECT()
+    user.GetClientRect(w.HWND(rows), c.byref(rect))
+    dpi = user.GetDpiForWindow(w.HWND(panel))
+    switch = rect.right - round(72 * dpi / 96) + (send(rows, 0x1A1, 0) // 2 << 16)
+    for expected in [25, 26]:
+        send(rows, 0x201, 1, switch)
+        send(rows, 0x202, 0, switch)
+        assert user.GetDlgItem(panel, 101) == rows
+        assert send(rows, 0x18E) == 8
+        assert send(rows, 0x190) == expected
     send(user.GetDlgItem(panel, 130), 0xC, 0, c.c_wchar_p("Plugin-25"))
     assert send(rows, 0x18B) == 1
     click(manager, 1)

@@ -1,8 +1,10 @@
 #pragma once
 #include "platform.hpp"
+#include "scrollbar.hpp"
 #include "theme.hpp"
 #include <algorithm>
 #include <commctrl.h>
+#include <functional>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -65,16 +67,22 @@ inline INT_PTR CALLBACK details(HWND window, UINT msg, WPARAM w, LPARAM l) {
   return FALSE;
 }
 
-struct ViewState {
-  wchar_t query[256]{};
-  int filter = 0, top = 0;
-  RECT frame{};
-};
 struct Dashboard {
   Projects &projects;
   Json &prefs;
   bool automatic;
-  ViewState &state;
+  std::function<void(bool)> reload;
+  ProjectScroll scroll;
+  void rescan(bool toggle) {
+    int top = scroll.top();
+    try {
+      reload(toggle);
+      rebuild();
+      scroll.scroll(top);
+    } catch (const std::exception &e) {
+      MessageBoxW(window, wide(e.what()).c_str(), L"刷新失败", MB_ICONERROR);
+    }
+  }
   HWND window = nullptr, list = nullptr;
   std::vector<size_t> rows;
   int scale(int n) const { return MulDiv(n, GetDpiForWindow(window), 96); }
@@ -115,7 +123,9 @@ struct Dashboard {
     place(123, pad + scale(110), scale(top - 33), width - 2 * pad - scale(110),
           scale(24));
     int listHeight = std::max(scale(30), height - scale(top + 72));
-    place(101, pad, scale(top), width - 2 * pad, listHeight);
+    place(101, pad, scale(top), width - 2 * pad - scale(14), listHeight);
+    place(133, width - pad - scale(13), scale(top), scale(13), listHeight);
+    InvalidateRect(scroll.bar, nullptr, FALSE);
     SendMessageW(list, LB_SETITEMHEIGHT, 0, rowHeight());
     place(122, pad, scale(top) + std::max(0, (listHeight - scale(48)) / 2),
           width - 2 * pad, scale(48));
@@ -149,6 +159,7 @@ struct Dashboard {
     GetDlgItemTextW(window, 130, search, 256);
     int filter = int(SendDlgItemMessageW(window, 131, CB_GETCURSEL, 0, 0));
     auto query = fold(fs::path(search).u8string());
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     rows.clear();
     int updates = 0;
@@ -181,6 +192,8 @@ struct Dashboard {
                   std::to_wstring(updates) + L" 项可更新";
     SetDlgItemTextW(window, 120, title.c_str());
     SetDlgItemTextW(window, 121, subtitle.c_str());
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(scroll.bar, nullptr, FALSE);
     ShowWindow(list, rows.empty() ? SW_HIDE : SW_SHOW);
     ShowWindow(GetDlgItem(window, 122), rows.empty() ? SW_SHOW : SW_HIDE);
     SetDlgItemTextW(
@@ -329,13 +342,20 @@ struct Dashboard {
     }
     if (action == 4 && p.config) {
       prefs[p.key]["disabled"] = !p.disabled;
-      SendMessageW(window, WM_COMMAND, 104, 0);
+      rescan(true);
     }
   }
 };
 inline LRESULT CALLBACK projectList(HWND list, UINT msg, WPARAM w, LPARAM l,
                                     UINT_PTR, DWORD_PTR data) {
   auto &view = *reinterpret_cast<Dashboard *>(data);
+  if (msg == WM_MOUSEWHEEL) {
+    view.scroll.turn(w);
+    return 0;
+  }
+  if (msg == WM_KEYDOWN || msg == LB_SETTOPINDEX || msg == WM_VSCROLL ||
+      msg == WM_TIMER)
+    InvalidateRect(view.scroll.bar, nullptr, FALSE);
   if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
     auto hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, l);
     if (!HIWORD(hit) && LOWORD(hit) < view.rows.size()) {
@@ -380,6 +400,10 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
     view = reinterpret_cast<Dashboard *>(l);
     view->window = window;
     view->list = GetDlgItem(window, 101);
+    view->scroll.list = view->list;
+    view->scroll.bar = GetDlgItem(window, 133);
+    SetWindowSubclass(view->scroll.bar, ProjectScroll::proc, 1,
+                      reinterpret_cast<DWORD_PTR>(&view->scroll));
     SetWindowLongPtrW(window, DWLP_USER, l);
     SetWindowLongW(window, GWL_STYLE,
                    GetWindowLongW(window, GWL_STYLE) |
@@ -390,8 +414,8 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
          {L"全部项目", L"可更新", L"已忽略", L"已禁用", L"需要检查"})
       SendDlgItemMessageW(window, 131, CB_ADDSTRING, 0,
                           reinterpret_cast<LPARAM>(label));
-    SendDlgItemMessageW(window, 131, CB_SETCURSEL, view->state.filter, 0);
-    SetDlgItemTextW(window, 130, view->state.query);
+    SendDlgItemMessageW(window, 131, CB_SETCURSEL, 0, 0);
+
     SendDlgItemMessageW(window, 130, EM_SETCUEBANNER, TRUE,
                         reinterpret_cast<LPARAM>(L"搜索项目或 Workshop ID"));
     if (view->automatic) {
@@ -401,11 +425,6 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
     }
     view->rebuild();
     view->layout(true);
-    RECT frame = view->state.frame;
-    if (frame.right > frame.left)
-      MoveWindow(window, frame.left, frame.top, frame.right - frame.left,
-                 frame.bottom - frame.top, TRUE);
-    SendMessageW(view->list, LB_SETTOPINDEX, view->state.top, 0);
     return TRUE;
   }
   if (!view)
@@ -454,14 +473,9 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
       view->change();
       EndDialog(window, IDOK);
     }
-    if (id == 104) {
-      GetDlgItemTextW(window, 130, view->state.query, 256);
-      view->state.filter =
-          int(SendDlgItemMessageW(window, 131, CB_GETCURSEL, 0, 0));
-      view->state.top = int(SendMessageW(view->list, LB_GETTOPINDEX, 0, 0));
-      GetWindowRect(window, &view->state.frame);
-    }
-    if (id == 104 || id == IDCANCEL)
+    if (id == 104)
+      view->rescan(false);
+    if (id == IDCANCEL)
       EndDialog(window, id);
     return TRUE;
   }

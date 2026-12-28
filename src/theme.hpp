@@ -80,6 +80,16 @@ inline void button(const DRAWITEMSTRUCT &item) {
 
 inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_INITDIALOG) {
+    SetDlgItemTextW(window, IDCANCEL, L"关闭");
+    if (GetDlgItem(window, 104))
+      SetDlgItemTextW(window, 104, L"检查更新");
+    if (GetDlgItem(window, 124)) {
+      SetDlgItemTextW(window, 120, L"等待游戏退出");
+      SetDlgItemTextW(window, 121, L"游戏和关联程序关闭后，将自动安装更新。");
+      SetDlgItemTextW(window, IDCANCEL, L"取消等待");
+    }
+    if (GetDlgItem(window, 140))
+      SetWindowTextW(window, L"项目详情");
     palette(window);
     SendMessageW(window, WM_SETICON, ICON_BIG,
                  reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr),
