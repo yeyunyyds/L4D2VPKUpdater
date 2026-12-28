@@ -28,3 +28,14 @@ jobs:
       - run: cmake -S . -B build
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
+  l4n-example:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S examples/l4n -B wake -A Win32
+      - run: cmake --build wake --config Release
+      - run: ctest --test-dir wake -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: L4NWake-Win32
+          path: wake/Release/L4NWake.dll
