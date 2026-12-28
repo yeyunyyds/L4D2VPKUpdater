@@ -1,12 +1,33 @@
 #pragma once
+#include <dwmapi.h>
 #include <string>
 #include <windows.h>
 
 namespace ui {
-constexpr COLORREF ink = RGB(25, 43, 55), muted = RGB(81, 102, 116),
-                   accent = RGB(0, 105, 94), mint = RGB(225, 246, 240),
-                   white = RGB(255, 255, 255), border = RGB(210, 222, 227);
 
+inline bool dark;
+inline COLORREF ink, muted, accent, mint, white, border;
+inline HBRUSH background;
+inline void palette(HWND window) {
+  DWORD light = 1, size = sizeof light;
+  RegGetValueW(
+      HKEY_CURRENT_USER,
+      LR"(Software\Microsoft\Windows\CurrentVersion\Themes\Personalize)",
+      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+  dark = !light;
+  BOOL enabled = dark;
+  DwmSetWindowAttribute(window, 20, &enabled, sizeof enabled);
+  ink = dark ? RGB(239, 244, 254) : RGB(24, 34, 53);
+  muted = dark ? RGB(177, 190, 212) : RGB(83, 99, 125);
+  accent = dark ? RGB(139, 183, 255) : RGB(33, 88, 201);
+  white = dark ? RGB(26, 30, 39) : RGB(249, 250, 253);
+  mint = dark ? RGB(36, 53, 81) : RGB(232, 240, 255);
+  border = dark ? RGB(62, 72, 91) : RGB(211, 220, 235);
+
+  if (background)
+    DeleteObject(background);
+  background = CreateSolidBrush(white);
+}
 inline void box(HDC dc, RECT r, COLORREF fill, COLORREF outline, int radius) {
   auto pen = CreatePen(PS_SOLID, 1, outline);
   auto brush = CreateSolidBrush(fill);
@@ -43,18 +64,14 @@ inline void button(const DRAWITEMSTRUCT &item) {
   bool off = item.itemState & ODS_DISABLED;
   bool pressed = item.itemState & ODS_SELECTED;
   int unit = (r.bottom - r.top) / 4;
-  auto fill = off       ? RGB(240, 244, 245)
-              : primary ? (pressed ? RGB(0, 76, 68) : accent)
+  auto fill = off       ? border
+              : primary ? (pressed ? RGB(45, 106, 208) : accent)
               : pressed ? mint
                         : white;
   box(dc, r, fill, primary ? fill : border, unit);
   wchar_t label[128]{};
   GetWindowTextW(item.hwndItem, label, 128);
-  text(dc, r, label,
-       off       ? RGB(114, 128, 137)
-       : primary ? white
-                 : ink,
-       DT_CENTER);
+  text(dc, r, label, off ? muted : primary ? white : ink, DT_CENTER);
   if (item.itemState & ODS_FOCUS) {
     InflateRect(&r, -3, -3);
     DrawFocusRect(dc, &r);
@@ -63,24 +80,33 @@ inline void button(const DRAWITEMSTRUCT &item) {
 
 inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_INITDIALOG) {
-    auto title = font(window, 155);
+    palette(window);
+    SendMessageW(window, WM_SETICON, ICON_BIG,
+                 reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr),
+                                                    MAKEINTRESOURCEW(10))));
+    auto title = font(window, 148);
     SendDlgItemMessageW(window, 120, WM_SETFONT,
                         reinterpret_cast<WPARAM>(title), TRUE);
+  }
+  if (msg == WM_SETTINGCHANGE) {
+    palette(window);
+    RedrawWindow(window, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
   }
   if (msg == WM_DESTROY) {
     auto title = SendDlgItemMessageW(window, 120, WM_GETFONT, 0, 0);
     if (title != SendMessageW(window, WM_GETFONT, 0, 0))
       DeleteObject(reinterpret_cast<HFONT>(title));
   }
-  if (msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC ||
-      msg == WM_CTLCOLORLISTBOX) {
+  if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORDLG ||
+      msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORLISTBOX) {
     auto dc = reinterpret_cast<HDC>(w);
     SetBkColor(dc, white);
     SetTextColor(dc, msg == WM_CTLCOLORSTATIC &&
                              GetDlgCtrlID(reinterpret_cast<HWND>(l)) == 120
                          ? ink
                          : muted);
-    return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
+    return reinterpret_cast<INT_PTR>(background);
   }
   if (msg == WM_DRAWITEM) {
     auto &item = *reinterpret_cast<DRAWITEMSTRUCT *>(l);

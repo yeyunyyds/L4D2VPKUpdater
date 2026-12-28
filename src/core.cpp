@@ -151,7 +151,7 @@ bool overlap(const Files &left, const Files &right) {
 }
 Config::Config(const Json &j) {
   fields(j, {"name", "workshopId", "version", "files", "waitFor", "checksum",
-             "options"});
+             "changelog", "options"});
   name = j.at("name").get<string>();
   id = j.at("workshopId").get<string>();
   check(!name.empty() && std::regex_match(id, std::regex("[1-9][0-9]{0,19}")) &&
@@ -185,6 +185,8 @@ Config::Config(const Json &j) {
             (text || ext == ".exe" || ext == ".dll"),
         "缺少显式版本主文件");
   source = files.at(main);
+  if (j.contains("changelog"))
+    changelog = pathName(j.at("changelog"), false);
   if (j.contains("checksum"))
     checksum = pathName(j.at("checksum"), false);
   if (j.contains("waitFor"))

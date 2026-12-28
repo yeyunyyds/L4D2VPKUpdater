@@ -22,11 +22,12 @@ def prepare(root, updater, fixture):
     shutil.copyfile(updater, root / "bridge.exe")
     shutil.copyfile(fixture, root / "left4dead2.exe")
     payload = Path(fixture).read_bytes()
-    config = {"name": "Bridge", "workshopId": "123", "checksum": "SHA256SUMS",
+    config = {"name": "Bridge", "workshopId": "123", "changelog": "notes.txt", "checksum": "SHA256SUMS",
               "files": [{"source": "new.exe", "target": "bridge.exe"}]}
     (home / "config/bridge.json").write_text(json.dumps(config), encoding="utf8")
     with zipfile.ZipFile(workshop / "123.vpk", "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("new.exe", payload)
+        archive.writestr("notes.txt", "Bridge 2.0.0\n模拟更新，演示替换文件与版本检测。")
         archive.writestr("SHA256SUMS", hashlib.sha256(payload).hexdigest() + "  new.exe\n")
     return home / "Updater.exe"
 
@@ -145,3 +146,42 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     assert marker.read_bytes() == b"2.0.1\n"
     assert target.read_bytes() == game.read_bytes() + b"updated"
     assert conf.read_bytes() == b"custom"
+
+    # A shared archive can back more rows than fit in either window.
+    with zipfile.ZipFile(root / "left4dead2/addons/workshop/123.vpk", "a") as z:
+        z.writestr("notes.txt", "New features")
+    for index in range(26):
+        name = f"Plugin-{index:02}"
+        (root / name).write_text("1.0", encoding="ascii")
+        project = {"name": name, "workshopId": "123", "changelog": "notes.txt",
+                   "version": {"type": "versionFile", "local": name},
+                   "files": [{"source": "VERSION", "target": name}]}
+        (updater.parent / f"config/{name}.json").write_text(json.dumps(project), encoding="utf8")
+
+    def send(handle, message, wp=0, lp=0):
+        return user.SendMessageW(w.HWND(handle), message, wp, lp)
+
+    batch = launch(updater, "--auto")
+    panel = window(batch, 101)
+    rows = user.GetDlgItem(panel, 101)
+    assert send(rows, 0x18B) == 26  # LB_GETCOUNT
+    assert send(rows, 0x190) == 26  # LB_GETSELCOUNT
+    send(rows, 0x20A, (-120 << 16) & 0xffffffff)
+    assert send(rows, 0x18E) > 0  # LB_GETTOPINDEX
+    send(user.GetDlgItem(panel, 132), 0xF5)
+    assert send(rows, 0x190) == 0
+    send(user.GetDlgItem(panel, 132), 0xF5)
+    assert send(rows, 0x190) == 26
+    click(batch, 2)
+    assert batch.wait(5) == 0
+
+    manager = launch(updater)
+    panel = window(manager, 130)
+    rows = user.GetDlgItem(panel, 101)
+    assert send(rows, 0x18B) == 27
+    send(user.GetDlgItem(panel, 130), 0xC, 0, c.c_wchar_p("Plugin-25"))
+    assert send(rows, 0x18B) == 1
+    click(manager, 1)
+    assert manager.wait(10) == 0
+    assert (root / "Plugin-25").read_text().strip() == "2.0.1"
+    assert (root / "Plugin-24").read_text() == "1.0"

@@ -17,6 +17,7 @@ bool newer(string, string);
 string addonVersion(string);
 Files checksums(string);
 struct Config {
+  string changelog;
   string name, id, main, source, checksum;
   bool text = false, addon = false, rollback = true, stop = false;
   Files files;
