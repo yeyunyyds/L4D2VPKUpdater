@@ -1,7 +1,6 @@
 #include "platform.hpp"
 #include "feedback.hpp"
 #include "projects.hpp"
-static std::wstring pending;
 #include <algorithm>
 #include <memory>
 #include <shellapi.h>
@@ -9,6 +8,7 @@ static std::wstring pending;
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 static std::vector<Handle> extra;
 static bool automatic = false, cancelled = false;
+static std::wstring pending;
 static string session;
 static int status = 0;
 static ui::Progress *activeProgress = nullptr;
@@ -61,8 +61,14 @@ static bool busy(const std::vector<string> &wait, bool discover = false) {
       if (!process && GetLastError() == ERROR_INVALID_PARAMETER)
         continue;
       check(bool(process), "无法确认进程 " + path);
-      if (!fs::equivalent(image(process.get()), local(path)))
-        continue;
+      try {
+        if (!fs::equivalent(image(process.get()), local(path)))
+          continue;
+      } catch (const std::exception &) {
+        if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
+          continue;
+        throw;
+      }
       running = true;
       if (discover && session.empty()) {
         session = identify(process.get());
@@ -399,7 +405,7 @@ static int run() {
               std::min(area.right - area.left,
                        std::max<LONG>(view.scale(464), pos[2].get<LONG>()));
           auto height =
-              std::min(area.bottom - area.top,
+              std::min((area.bottom - area.top) * 3 / 4,
                        std::max<LONG>(view.scale(340), pos[3].get<LONG>()));
           SetWindowPos(hwnd, nullptr,
                        std::clamp(point.x, area.left, area.right - width),

@@ -186,7 +186,6 @@ int install(const Config &config, Archive &archive, const string &expected,
     uintmax_t required = 0;
     std::vector<string> order;
     {
-
       auto sums = config.checksum.empty()
                       ? Files{}
                       : checksums(archive.read(config.checksum, 4 << 20));
@@ -196,6 +195,7 @@ int install(const Config &config, Archive &archive, const string &expected,
           order.push_back(entry.first);
       order.push_back(config.main);
       for (auto &target : order) {
+        stage(L"正在准备文件");
         auto source = files.at(target);
         auto staged = dir / ("new" + std::to_string(journal["files"].size()));
         archive.extract(source, staged);

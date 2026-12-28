@@ -67,14 +67,22 @@ struct Progress {
     }
     return msg == WM_CLOSE || msg == WM_COMMAND;
   }
+  ULONGLONG lastPaint = 0;
   void update(const wchar_t *stage) {
-    if (GetTickCount64() - start < 350)
+    auto now = GetTickCount64();
+    if (now - start < 350 || (window && now - lastPaint < 50))
       return;
     if (!window)
       window = CreateDialogParamW(nullptr, MAKEINTRESOURCEW(114), nullptr, proc,
                                   reinterpret_cast<LPARAM>(this));
     if (!window)
       return;
+    lastPaint = now;
+    MSG msg{};
+    while (PeekMessageW(&msg, window, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
     auto title = std::wstring(stage) + L"    " + std::to_wstring(current) +
                  L" / " + std::to_wstring(total);
     SetDlgItemTextW(window, 120, title.c_str());

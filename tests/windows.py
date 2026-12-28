@@ -248,3 +248,31 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     click(manager, 6)
     assert manager.wait(15) == 0
     assert (root / "Plugin-00").read_text().strip() == "2.0.1"
+
+    # Simulate a removed monitor and a malformed third-party configuration.
+    prefs = updater.parent / "preferences.json"
+    state = json.loads(prefs.read_text(encoding="utf8"))
+    state["window"] = [-30000, -30000, 720, 520]
+    prefs.write_text(json.dumps(state), encoding="utf8")
+    invalid = updater.parent / "config/broken.json"
+    invalid.write_text("{", encoding="utf8")
+    manager = launch(updater)
+    panel = window(manager, 130)
+    assert user.MonitorFromWindow(w.HWND(panel), 0)
+    assert send(user.GetDlgItem(panel, 101), 0x18B) == 102
+    click(manager, 2)
+    assert manager.wait(5) == 3
+    invalid.unlink()
+
+    # A Workshop download replaces the package after consent was prepared.
+    manager = launch(updater)
+    panel = window(manager, 130)
+    send(user.GetDlgItem(panel, 130), 0xC, 0, c.c_wchar_p("Plugin-24"))
+    with zipfile.ZipFile(root / "left4dead2/addons/workshop/123.vpk", "a") as z:
+        z.writestr("changed.txt", "changed")
+    click(manager, 1)
+    summary = window(manager, 6)
+    send(summary, 0x111, 2)
+    assert manager.wait(5) == 3
+    assert (root / "Plugin-24").read_text() == "1.0"
+    assert not tx.exists()

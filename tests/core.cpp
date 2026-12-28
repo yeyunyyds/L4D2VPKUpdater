@@ -66,6 +66,10 @@ int main() {
     expect(a.read("x") == "example");
     reject([&] { a.read("x", 6); });
     reject([&] { a.read("missing"); });
+    a.extract("x", "fixture.out");
+    expect(fs::file_size("fixture.out") == 7);
+    reject([&] { a.extract("x", "fixture.out"); });
+    fs::remove("fixture.out");
   }
   std::fstream stream(file, std::ios::in | std::ios::out | std::ios::binary);
   stream.seekp(31);
@@ -75,6 +79,11 @@ int main() {
     Archive a(file);
     a.read("x");
   });
+  reject([&] {
+    Archive a(file);
+    a.extract("x", "fixture.out");
+  });
+  fs::remove("fixture.out");
   fs::remove(file);
   std::cout << count << " checks passed\n";
 }
