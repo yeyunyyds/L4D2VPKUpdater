@@ -149,7 +149,9 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
 
     # A shared archive can back more rows than fit in either window.
     with zipfile.ZipFile(root / "left4dead2/addons/workshop/123.vpk", "a") as z:
-        z.writestr("notes.txt", "New features")
+        z.writestr("notes.txt", "New features\n" * 60)
+    config["changelog"] = "notes.txt"
+    (updater.parent / "config/bridge.json").write_text(json.dumps(config), encoding="utf8")
     for index in range(26):
         name = f"Plugin-{index:02}"
         (root / name).write_text("1.0", encoding="ascii")
@@ -183,6 +185,21 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
         label = c.create_unicode_buffer(64)
         send(user.GetDlgItem(panel, control), 13, 64, label)
         assert label.value == expected
+
+    # The first row is the up-to-date bridge. Open its long notes without
+    # blocking the test thread on the modal dialog.
+    user.GetWindowLongW.argtypes = [w.HWND, c.c_int]
+    assert not user.GetWindowLongW(user.GetDlgItem(panel, 130), -16) & 0x800000
+    assert user.GetWindowLongW(user.GetDlgItem(panel, 131), -16) & 0xF == 0xB
+    assert user.PostMessageW(rows, 0x201, 1, (20 << 16) | 60)
+    detail = window(manager, 140)
+    notes = user.GetDlgItem(detail, 140)
+    assert not user.GetWindowLongW(notes, -16) & (0x800000 | 0x200000)
+    assert user.GetDlgItem(detail, 141)
+    send(notes, 0x20A, (-120 << 16) & 0xffffffff)
+    assert send(notes, 0xCE) > 0  # EM_GETFIRSTVISIBLELINE
+    send(detail, 0x111, 2)
+    assert send(rows, 0x18B) == 27
 
     # Verify that both operations preserve the original HWND and scroll offset.
     send(rows, 0x197, 8)  # LB_SETTOPINDEX

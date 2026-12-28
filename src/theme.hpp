@@ -57,28 +57,130 @@ inline void text(HDC dc, RECT area, const std::wstring &value, COLORREF color,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | align);
 }
 
+inline int pixels(HWND hwnd, int value) {
+  return MulDiv(value, GetDpiForWindow(hwnd), 96);
+}
+
+// Paint the margin in the dialog, keeping native edit selection and caret
+// handling.
+inline void editFrame(HWND window, HWND edit, HDC dc) {
+  RECT r{};
+  GetWindowRect(edit, &r);
+  MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&r), 2);
+  if (GetDlgCtrlID(edit) == 140)
+    r.right += pixels(window, 18);
+  InflateRect(&r, pixels(window, 9), pixels(window, 5));
+  auto pen = CreatePen(PS_SOLID, 1, GetFocus() == edit ? accent : border);
+  auto old = SelectObject(dc, pen);
+  auto brush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+  int curve = pixels(window, 12);
+  RoundRect(dc, r.left, r.top, r.right, r.bottom, curve, curve);
+  SelectObject(dc, brush);
+  SelectObject(dc, old);
+  DeleteObject(pen);
+}
+
+struct Menu {
+  HMENU handle = CreatePopupMenu();
+  Menu() {
+    MENUINFO info{sizeof(info)};
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = background;
+    SetMenuInfo(handle, &info);
+  }
+  Menu(const Menu &) = delete;
+  ~Menu() { DestroyMenu(handle); }
+  void add(int id, const wchar_t *label, bool checked = false) {
+    AppendMenuW(handle, MF_OWNERDRAW | (checked ? MF_CHECKED : 0), id, label);
+  }
+  int show(HWND owner, POINT at) {
+    return TrackPopupMenu(handle, TPM_RETURNCMD | TPM_RIGHTALIGN, at.x, at.y, 0,
+                          owner, nullptr);
+  }
+};
+
+inline void drawOption(HWND window, const DRAWITEMSTRUCT &item) {
+  auto r = item.rcItem;
+  auto dc = item.hDC;
+  FillRect(dc, &r, background);
+  if (item.itemState & ODS_SELECTED) {
+    InflateRect(&r, -pixels(window, 3), -pixels(window, 2));
+    box(dc, r, mint, mint, pixels(window, 10));
+  }
+  int pad = pixels(window, 12);
+  r.left = item.rcItem.left + pad;
+  r.right = item.rcItem.right - pad;
+  auto old = SelectObject(
+      dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
+  if (item.itemState & ODS_CHECKED)
+    text(dc, r, L"●", accent, DT_RIGHT);
+  r.right -= pad;
+  text(dc, r, reinterpret_cast<const wchar_t *>(item.itemData), ink);
+  SelectObject(dc, old);
+}
+
 inline void button(const DRAWITEMSTRUCT &item) {
   auto dc = item.hDC;
   auto r = item.rcItem;
   bool primary = item.CtlID == IDOK;
   bool off = item.itemState & ODS_DISABLED;
   bool pressed = item.itemState & ODS_SELECTED;
-  int unit = (r.bottom - r.top) / 4;
+  FillRect(dc, &r, background);
+  int unit = pixels(item.hwndItem, 12);
+  bool focus =
+      (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT);
   auto fill = off       ? border
               : primary ? (pressed ? RGB(45, 106, 208) : accent)
               : pressed ? mint
                         : white;
-  box(dc, r, fill, primary ? fill : border, unit);
+  box(dc, r, fill, focus ? accent : primary ? fill : border, unit);
   wchar_t label[128]{};
   GetWindowTextW(item.hwndItem, label, 128);
-  text(dc, r, label, off ? muted : primary ? white : ink, DT_CENTER);
-  if (item.itemState & ODS_FOCUS) {
+  if (item.CtlID == 131) {
+    int x = r.right - pixels(item.hwndItem, 17), y = (r.top + r.bottom) / 2;
+    int half = pixels(item.hwndItem, 4);
+    auto pen = CreatePen(PS_SOLID, pixels(item.hwndItem, 2), muted);
+    auto old = SelectObject(dc, pen);
+    MoveToEx(dc, x - half, y - half / 2, nullptr);
+    LineTo(dc, x, y + half / 2);
+    LineTo(dc, x + half, y - half / 2);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+    r.left += unit;
+    r.right = x - unit;
+    text(dc, r, label, ink);
+  } else
+    text(dc, r, label, off ? muted : primary ? white : ink, DT_CENTER);
+  if (primary && focus) {
     InflateRect(&r, -3, -3);
     DrawFocusRect(dc, &r);
   }
 }
 
 inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_PAINT) {
+    auto edit = GetDlgItem(window, 130);
+    if (!edit)
+      edit = GetDlgItem(window, 140);
+    if (edit && IsWindowVisible(edit)) {
+      PAINTSTRUCT ps{};
+      auto dc = BeginPaint(window, &ps);
+      editFrame(window, edit, dc);
+      EndPaint(window, &ps);
+      return TRUE;
+    }
+  }
+  if (msg == WM_COMMAND && (LOWORD(w) == 130 || LOWORD(w) == 140) &&
+      (HIWORD(w) == EN_SETFOCUS || HIWORD(w) == EN_KILLFOCUS))
+    InvalidateRect(window, nullptr, FALSE);
+  if (msg == WM_MEASUREITEM) {
+    auto &item = *reinterpret_cast<MEASUREITEMSTRUCT *>(l);
+    if (item.CtlType == ODT_MENU) {
+      item.itemWidth = pixels(window, 176);
+      item.itemHeight = pixels(window, 34);
+      return TRUE;
+    }
+  }
   if (msg == WM_INITDIALOG) {
     SetDlgItemTextW(window, IDCANCEL, L"关闭");
     if (GetDlgItem(window, 104))
@@ -108,8 +210,9 @@ inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (title != SendMessageW(window, WM_GETFONT, 0, 0))
       DeleteObject(reinterpret_cast<HFONT>(title));
   }
-  if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORDLG ||
-      msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORLISTBOX) {
+  if (msg == WM_CTLCOLORBTN || msg == WM_CTLCOLOREDIT ||
+      msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC ||
+      msg == WM_CTLCOLORLISTBOX) {
     auto dc = reinterpret_cast<HDC>(w);
     SetBkColor(dc, white);
     SetTextColor(dc, msg == WM_CTLCOLORSTATIC &&
@@ -120,6 +223,10 @@ inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
   }
   if (msg == WM_DRAWITEM) {
     auto &item = *reinterpret_cast<DRAWITEMSTRUCT *>(l);
+    if (item.CtlType == ODT_MENU) {
+      drawOption(window, item);
+      return TRUE;
+    }
     if (item.CtlType == ODT_BUTTON) {
       button(item);
       return TRUE;

@@ -7,7 +7,42 @@
 struct ProjectScroll {
   HWND list{}, bar{};
   int drag = -1, wheel = 0;
-  int top() const { return int(SendMessageW(list, LB_GETTOPINDEX, 0, 0)); }
+  bool multiline = false;
+  int top() const {
+    return int(SendMessageW(
+        list, multiline ? EM_GETFIRSTVISIBLELINE : LB_GETTOPINDEX, 0, 0));
+  }
+  int pageSize(int height) const {
+    if (!multiline)
+      return std::max(
+          1, height /
+                 std::max(1, int(SendMessageW(list, LB_GETITEMHEIGHT, 0, 0))));
+    RECT format{};
+    SendMessageW(list, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&format));
+    auto dc = GetDC(list);
+    auto old = SelectObject(
+        dc, reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)));
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(list, dc);
+    return std::max(1, int(format.bottom - format.top) /
+                           std::max(1, int(tm.tmHeight)));
+  }
+  static LRESULT CALLBACK editProc(HWND edit, UINT msg, WPARAM w, LPARAM l,
+                                   UINT_PTR, DWORD_PTR data) {
+    auto &scroll = *reinterpret_cast<ProjectScroll *>(data);
+    if (msg == WM_MOUSEWHEEL) {
+      scroll.turn(w);
+      return 0;
+    }
+    auto result = DefSubclassProc(edit, msg, w, l);
+    if (msg == WM_KEYDOWN || msg == WM_SIZE || msg == EM_LINESCROLL ||
+        msg == EM_SCROLLCARET || msg == WM_VSCROLL || msg == WM_SETTEXT ||
+        msg == WM_TIMER)
+      InvalidateRect(scroll.bar, nullptr, FALSE);
+    return result;
+  }
   struct Metrics {
     int page, limit, height, travel, y;
   };
@@ -15,10 +50,9 @@ struct ProjectScroll {
     RECT area{};
     GetClientRect(list, &area);
     int height = area.bottom;
-    int count = int(SendMessageW(list, LB_GETCOUNT, 0, 0));
-    int page = std::max(
-        1,
-        height / std::max(1, int(SendMessageW(list, LB_GETITEMHEIGHT, 0, 0))));
+    int count = int(
+        SendMessageW(list, multiline ? EM_GETLINECOUNT : LB_GETCOUNT, 0, 0));
+    int page = pageSize(height);
     int limit = std::max(0, count - page);
     int thumb =
         limit
@@ -29,7 +63,11 @@ struct ProjectScroll {
             limit ? MulDiv(top(), height - thumb, limit) : 0};
   }
   void scroll(int row) {
-    SendMessageW(list, LB_SETTOPINDEX, std::clamp(row, 0, metrics().limit), 0);
+    row = std::clamp(row, 0, metrics().limit);
+    if (multiline)
+      SendMessageW(list, EM_LINESCROLL, 0, row - top());
+    else
+      SendMessageW(list, LB_SETTOPINDEX, row, 0);
     InvalidateRect(bar, nullptr, FALSE);
   }
   void turn(WPARAM w) {

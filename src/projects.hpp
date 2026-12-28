@@ -23,11 +23,24 @@ inline string compact(string value) {
     value.resize(value.size() - 2);
   return value;
 }
+struct DetailView {
+  Project &project;
+  ProjectScroll scroll;
+};
 inline INT_PTR CALLBACK details(HWND window, UINT msg, WPARAM w, LPARAM l) {
   if (auto result = ui::theme(window, msg, w, l))
     return result;
   if (msg == WM_INITDIALOG) {
-    auto &p = *reinterpret_cast<Project *>(l);
+    auto &view = *reinterpret_cast<DetailView *>(l);
+    auto &p = view.project;
+    auto &scroll = view.scroll;
+    scroll.multiline = true;
+    scroll.list = GetDlgItem(window, 140);
+    scroll.bar = GetDlgItem(window, 141);
+    SetWindowSubclass(scroll.bar, ProjectScroll::proc, 1,
+                      reinterpret_cast<DWORD_PTR>(&scroll));
+    SetWindowSubclass(scroll.list, ProjectScroll::editProc, 1,
+                      reinterpret_cast<DWORD_PTR>(&scroll));
     SetDlgItemTextW(window, 120, wide(p.name()).c_str());
     string text = "配置   " + p.key + ".json\r\n";
     if (p.config) {
@@ -73,6 +86,22 @@ struct Dashboard {
   bool automatic;
   std::function<void(bool)> reload;
   ProjectScroll scroll;
+  static constexpr const wchar_t *filters[] = {
+      L"全部项目", L"可更新", L"已忽略", L"已禁用", L"需要检查"};
+  int filter = 0;
+  void chooseFilter() {
+    ui::Menu menu;
+    for (int i = 0; i < int(std::size(filters)); ++i)
+      menu.add(i + 1, filters[i], i == filter);
+    RECT r{};
+    GetWindowRect(GetDlgItem(window, 131), &r);
+    int choice = menu.show(window, {r.right, r.bottom});
+    if (choice > 0) {
+      filter = choice - 1;
+      SetDlgItemTextW(window, 131, filters[filter]);
+      rebuild();
+    }
+  }
   void rescan(bool toggle) {
     int top = scroll.top();
     try {
@@ -116,8 +145,9 @@ struct Dashboard {
     place(121, pad, scale(49), width - 2 * pad, scale(23));
     if (!automatic) {
       place(104, width - pad - scale(108), scale(20), scale(108), scale(34));
-      place(130, pad, scale(79), width - 2 * pad - scale(152), scale(30));
-      place(131, width - pad - scale(140), scale(79), scale(140), scale(230));
+      place(130, pad + scale(9), scale(84), width - 2 * pad - scale(170),
+            scale(20));
+      place(131, width - pad - scale(140), scale(79), scale(140), scale(30));
     }
     place(132, pad, scale(top - 38), scale(104), scale(29));
     place(123, pad + scale(110), scale(top - 33), width - 2 * pad - scale(110),
@@ -157,7 +187,7 @@ struct Dashboard {
   void rebuild() {
     wchar_t search[256]{};
     GetDlgItemTextW(window, 130, search, 256);
-    int filter = int(SendDlgItemMessageW(window, 131, CB_GETCURSEL, 0, 0));
+
     auto query = fold(fs::path(search).u8string());
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
@@ -296,25 +326,22 @@ struct Dashboard {
       SendMessageW(list, LB_GETITEMRECT, row, reinterpret_cast<LPARAM>(&rect));
       POINT at{rect.right - scale(10), rect.bottom};
       ClientToScreen(list, &at);
-      auto menu = CreatePopupMenu();
-      AppendMenuW(menu, MF_STRING, 1,
-                  p.config && !p.config->changelog.empty() ? L"详情与更新日志"
+      ui::Menu menu;
+      menu.add(1, p.config && !p.config->changelog.empty() ? L"详情与更新日志"
                                                            : L"查看详情");
       if (p.config)
-        AppendMenuW(menu, MF_STRING, 2, L"打开 Workshop 页面");
+        menu.add(2, L"打开 Workshop 页面");
       if (p.available || p.ignored)
-        AppendMenuW(menu, MF_STRING, 3,
-                    p.ignored ? L"恢复提醒" : L"此版本不再提醒");
+        menu.add(3, p.ignored ? L"恢复提醒" : L"此版本不再提醒");
       if (!automatic && p.config)
-        AppendMenuW(menu, MF_STRING, 4,
-                    p.disabled ? L"启用自动检查" : L"禁用自动检查");
-      action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, at.x, at.y,
-                              0, window, nullptr);
-      DestroyMenu(menu);
+        menu.add(4, p.disabled ? L"启用自动检查" : L"禁用自动检查");
+      action = menu.show(window, at);
     }
-    if (action == 1)
+    if (action == 1) {
+      DetailView detail{p, {}};
       DialogBoxParamW(nullptr, MAKEINTRESOURCEW(112), window, details,
-                      reinterpret_cast<LPARAM>(&p));
+                      reinterpret_cast<LPARAM>(&detail));
+    }
     if (action == 2 && p.config) {
       auto url =
           wide("https://steamcommunity.com/sharedfiles/filedetails/?id=" +
@@ -410,12 +437,7 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
                        (view->automatic ? 0 : WS_THICKFRAME));
     SetWindowSubclass(view->list, projectList, 1,
                       reinterpret_cast<DWORD_PTR>(view));
-    for (auto label :
-         {L"全部项目", L"可更新", L"已忽略", L"已禁用", L"需要检查"})
-      SendDlgItemMessageW(window, 131, CB_ADDSTRING, 0,
-                          reinterpret_cast<LPARAM>(label));
-    SendDlgItemMessageW(window, 131, CB_SETCURSEL, 0, 0);
-
+    SetDlgItemTextW(window, 131, Dashboard::filters[0]);
     SendDlgItemMessageW(window, 130, EM_SETCUEBANNER, TRUE,
                         reinterpret_cast<LPARAM>(L"搜索项目或 Workshop ID"));
     if (view->automatic) {
@@ -454,8 +476,9 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
     auto id = LOWORD(w);
     if (id == 101 && HIWORD(w) == LBN_SELCHANGE)
       view->change();
-    if ((id == 130 && HIWORD(w) == EN_CHANGE) ||
-        (id == 131 && HIWORD(w) == CBN_SELCHANGE))
+    if (id == 131 && HIWORD(w) == BN_CLICKED)
+      view->chooseFilter();
+    if (id == 130 && HIWORD(w) == EN_CHANGE)
       view->rebuild();
     if (id == 132) {
       bool select =
