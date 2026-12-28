@@ -144,11 +144,14 @@ static void apply(Json &journal, bool undo) {
     fs::copy_file(source, tmp);
     check(digest(tmp) == wanted && digest(local(e.at("target"))) == current,
           "文件已变化");
+    check(idle(wait), "进程重新启动");
+    check(digest(local(e.at("target"))) == current, "文件已变化");
     moveFile(tmp, dest);
     check(digest(dest) == wanted, "安装校验失败");
   }
   if (!undo)
-    check(installedVersion(local(journal.at("main")), journal.value("text", false)) ==
+    check(installedVersion(local(journal.at("main")),
+                           journal.value("text", false)) ==
               journal.at("version"),
           "安装版本不一致");
   save(dir / "done", "1");
@@ -171,23 +174,19 @@ int recover() {
   cleanup();
   return 0;
 }
-int install(const Config &config, const fs::path &package, const string &hash,
-            const string &expected, const fs::path &configFile,
-            const string &originalConfig) {
+int install(const Config &config, Archive &archive, const string &expected,
+            const fs::path &configFile, const string &originalConfig) {
   auto dir = transaction();
   check(!fs::exists(dir), "有待恢复的事务");
   fs::create_directories(dir);
-  Json journal = {{"wait", config.wait},
-                  {"rollback", config.rollback},
-                  {"main", config.main},
-                  {"text", config.text},
-                  {"version", expected},
-                  {"files", Json::array()}};
+  Json journal = {{"wait", config.wait}, {"rollback", config.rollback},
+                  {"main", config.main}, {"text", config.text},
+                  {"version", expected}, {"files", Json::array()}};
   try {
     uintmax_t required = 0;
     std::vector<string> order;
     {
-      Archive archive(package);
+
       auto sums = config.checksum.empty()
                       ? Files{}
                       : checksums(archive.read(config.checksum, 4 << 20));
@@ -199,7 +198,7 @@ int install(const Config &config, const fs::path &package, const string &hash,
       for (auto &target : order) {
         auto source = files.at(target);
         auto staged = dir / ("new" + std::to_string(journal["files"].size()));
-        save(staged, archive.read(source));
+        archive.extract(source, staged);
         auto after = digest(staged);
         if (!config.checksum.empty())
           check(sums.count(source) && sums.at(source) == after,
@@ -215,12 +214,12 @@ int install(const Config &config, const fs::path &package, const string &hash,
         journal["files"].push_back(
             {{"target", target}, {"before", before}, {"after", after}});
       }
-      check(digest(package) == hash, "工坊包已变化");
     }
     if (!idle(config.wait)) {
       cleanup();
       return 0;
     }
+    stage(L"正在检查并备份");
     for (size_t i = 0; i < order.size(); ++i) {
       auto dest = local(order[i]);
       if (!fs::exists(dest))
@@ -245,18 +244,15 @@ int install(const Config &config, const fs::path &package, const string &hash,
     throw;
   }
   try {
+    stage(L"正在安装");
     apply(journal, false);
   } catch (const std::exception &error) {
-    MessageBoxW(nullptr, wide(error.what()).c_str(), L"安装中断", MB_ICONERROR);
     if (!config.rollback)
-      return 5;
-    try {
-      apply(journal, true);
-    } catch (...) {
-      return 5;
-    }
+      throw;
+    stage(L"正在回滚");
+    apply(journal, true);
     cleanup();
-    return 4;
+    throw RolledBack(string("已回滚 · ") + error.what());
   }
   cleanup();
   return 0;

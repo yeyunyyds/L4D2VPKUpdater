@@ -2,6 +2,7 @@
 #include <dwmapi.h>
 #include <string>
 #include <windows.h>
+#include <commctrl.h>
 
 namespace ui {
 
@@ -69,6 +70,22 @@ inline void editFrame(HWND window, HWND edit, HDC dc) {
   MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&r), 2);
   if (GetDlgCtrlID(edit) == 140)
     r.right += pixels(window, 18);
+  else {
+    int u = pixels(window, 1);
+    int x = r.left - pixels(window, 14), y = (r.top + r.bottom) / 2,
+        d = pixels(window, 5);
+    auto icon = CreatePen(PS_SOLID, u, muted);
+    auto oldIcon = SelectObject(dc, icon);
+    auto oldBrush = SelectObject(dc, background);
+    Ellipse(dc, x - d, y - d, x + d, y + d);
+    MoveToEx(dc, x + d - 1, y + d - 1, nullptr);
+    LineTo(dc, x + d * 2, y + d * 2);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldIcon);
+    DeleteObject(icon);
+    r.left -= pixels(window, 16);
+    r.right += pixels(window, 24);
+  }
   InflateRect(&r, pixels(window, 9), pixels(window, 5));
   auto pen = CreatePen(PS_SOLID, 1, GetFocus() == edit ? accent : border);
   auto old = SelectObject(dc, pen);
@@ -119,10 +136,27 @@ inline void drawOption(HWND window, const DRAWITEMSTRUCT &item) {
   SelectObject(dc, old);
 }
 
+inline LRESULT CALLBACK hover(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR,
+                              DWORD_PTR) {
+  if (msg == WM_MOUSEMOVE && !GetPropW(hwnd, L"Hover")) {
+    TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&track);
+    SetPropW(hwnd, L"Hover", reinterpret_cast<HANDLE>(1));
+    InvalidateRect(hwnd, nullptr, FALSE);
+  }
+  if (msg == WM_MOUSELEAVE) {
+    RemovePropW(hwnd, L"Hover");
+    InvalidateRect(hwnd, nullptr, FALSE);
+  }
+  return DefSubclassProc(hwnd, msg, w, l);
+}
 inline void button(const DRAWITEMSTRUCT &item) {
   auto dc = item.hDC;
   auto r = item.rcItem;
-  bool primary = item.CtlID == IDOK;
+  bool primary = item.CtlID == IDOK || item.CtlID == IDYES;
+  bool hot = GetPropW(item.hwndItem, L"Hover") &&
+             !IsIconic(GetParent(item.hwndItem)) &&
+             !(item.itemState & ODS_DISABLED);
   bool off = item.itemState & ODS_DISABLED;
   bool pressed = item.itemState & ODS_SELECTED;
   FillRect(dc, &r, background);
@@ -133,7 +167,12 @@ inline void button(const DRAWITEMSTRUCT &item) {
               : primary ? (pressed ? RGB(45, 106, 208) : accent)
               : pressed ? mint
                         : white;
-  box(dc, r, fill, focus ? accent : primary ? fill : border, unit);
+  if (hot && !pressed)
+    fill = primary ? (dark ? RGB(166, 200, 255) : RGB(41, 107, 223)) : mint;
+  if (pressed && !primary)
+    fill = border;
+  if (item.CtlID != 134 || hot || pressed || focus)
+    box(dc, r, fill, focus || hot ? accent : primary ? fill : border, unit);
   wchar_t label[128]{};
   GetWindowTextW(item.hwndItem, label, 128);
   if (item.CtlID == 131) {
@@ -182,6 +221,13 @@ inline INT_PTR theme(HWND window, UINT msg, WPARAM w, LPARAM l) {
     }
   }
   if (msg == WM_INITDIALOG) {
+    for (auto child = GetWindow(window, GW_CHILD); child;
+         child = GetWindow(child, GW_HWNDNEXT)) {
+      wchar_t cls[32]{};
+      GetClassNameW(child, cls, 32);
+      if (!_wcsicmp(cls, L"Button"))
+        SetWindowSubclass(child, hover, 1, 0);
+    }
     SetDlgItemTextW(window, IDCANCEL, L"关闭");
     if (GetDlgItem(window, 104))
       SetDlgItemTextW(window, 104, L"检查更新");

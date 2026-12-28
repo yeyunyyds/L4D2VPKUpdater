@@ -109,8 +109,13 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
         time.sleep(0.05)
     assert (tx / "new0").exists()
     assert target.read_bytes() == updater.read_bytes()
+    restarted = launch(game)
     running.terminate()
     running.wait(5)
+    time.sleep(1)
+    assert manual.poll() is None and target.read_bytes() == updater.read_bytes()
+    restarted.terminate()
+    restarted.wait(5)
     assert manual.wait(10) == 0
     assert target.read_bytes() == game.read_bytes()
     assert not tx.exists()
@@ -150,14 +155,18 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     # A shared archive can back more rows than fit in either window.
     with zipfile.ZipFile(root / "left4dead2/addons/workshop/123.vpk", "a") as z:
         z.writestr("notes.txt", "New features\n" * 60)
+        z.writestr("large.bin", b"x" * (32 << 20), zipfile.ZIP_DEFLATED)
     config["changelog"] = "notes.txt"
     (updater.parent / "config/bridge.json").write_text(json.dumps(config), encoding="utf8")
-    for index in range(26):
+    for index in range(100):
         name = f"Plugin-{index:02}"
         (root / name).write_text("1.0", encoding="ascii")
         project = {"name": name, "workshopId": "123", "changelog": "notes.txt",
                    "version": {"type": "versionFile", "local": name},
                    "files": [{"source": "VERSION", "target": name}]}
+        if index == 1:
+            large = "安装目录/" + "长路径" * 34 + ".bin"
+            project["files"].append({"source": "large.bin", "target": large})
         (updater.parent / f"config/{name}.json").write_text(json.dumps(project), encoding="utf8")
 
     def send(handle, message, wp=0, lp=0):
@@ -166,21 +175,21 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     batch = launch(updater, "--auto")
     panel = window(batch, 101)
     rows = user.GetDlgItem(panel, 101)
-    assert send(rows, 0x18B) == 26  # LB_GETCOUNT
-    assert send(rows, 0x190) == 26  # LB_GETSELCOUNT
+    assert send(rows, 0x18B) == 100  # LB_GETCOUNT
+    assert send(rows, 0x190) == 100  # LB_GETSELCOUNT
     send(rows, 0x20A, (-120 << 16) & 0xffffffff)
     assert send(rows, 0x18E) > 0  # LB_GETTOPINDEX
     send(user.GetDlgItem(panel, 132), 0xF5)
     assert send(rows, 0x190) == 0
     send(user.GetDlgItem(panel, 132), 0xF5)
-    assert send(rows, 0x190) == 26
+    assert send(rows, 0x190) == 100
     click(batch, 2)
     assert batch.wait(5) == 0
 
     manager = launch(updater)
     panel = window(manager, 130)
     rows = user.GetDlgItem(panel, 101)
-    assert send(rows, 0x18B) == 27
+    assert send(rows, 0x18B) == 101
     for control, expected in [(104, "检查更新"), (2, "关闭")]:
         label = c.create_unicode_buffer(64)
         send(user.GetDlgItem(panel, control), 13, 64, label)
@@ -199,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     send(notes, 0x20A, (-120 << 16) & 0xffffffff)
     assert send(notes, 0xCE) > 0  # EM_GETFIRSTVISIBLELINE
     send(detail, 0x111, 2)
-    assert send(rows, 0x18B) == 27
+    assert send(rows, 0x18B) == 101
 
     # Verify that both operations preserve the original HWND and scroll offset.
     send(rows, 0x197, 8)  # LB_SETTOPINDEX
@@ -210,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     user.GetClientRect(w.HWND(rows), c.byref(rect))
     dpi = user.GetDpiForWindow(w.HWND(panel))
     switch = rect.right - round(72 * dpi / 96) + (send(rows, 0x1A1, 0) // 2 << 16)
-    for expected in [25, 26]:
+    for expected in [99, 100]:
         send(rows, 0x201, 1, switch)
         send(rows, 0x202, 0, switch)
         assert user.GetDlgItem(panel, 101) == rows
@@ -222,3 +231,20 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     assert manager.wait(10) == 0
     assert (root / "Plugin-25").read_text().strip() == "2.0.1"
     assert (root / "Plugin-24").read_text() == "1.0"
+
+    manager = launch(updater)
+    panel = window(manager, 130)
+    search = user.GetDlgItem(panel, 130)
+    send(search, 0xC, 0, c.c_wchar_p("Plugin-0"))
+    send(user.GetDlgItem(panel, 134), 0xF5)
+    assert send(user.GetDlgItem(panel, 101), 0x18B) == 101
+    send(search, 0xC, 0, c.c_wchar_p("Plugin-0"))
+    with (root / "Plugin-00").open("rb"):
+        click(manager, 1)
+        window(manager, 6)
+        assert (root / "Plugin-00").read_text() == "1.0"
+        assert (root / "Plugin-01").read_text().strip() == "2.0.1"
+        assert (root / large).stat().st_size == 32 << 20
+    click(manager, 6)
+    assert manager.wait(15) == 0
+    assert (root / "Plugin-00").read_text().strip() == "2.0.1"

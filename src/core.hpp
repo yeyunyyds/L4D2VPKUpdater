@@ -36,5 +36,6 @@ public:
   Archive(const Archive &) = delete;
   Archive &operator=(const Archive &) = delete;
   string read(const string &, size_t limit = 256u << 20);
+  void extract(const string &, const fs::path &);
   Files expand(const Config &) const;
 };

@@ -1,5 +1,5 @@
 #pragma once
-#include "platform.hpp"
+#include "feedback.hpp"
 #include "scrollbar.hpp"
 #include "theme.hpp"
 #include <algorithm>
@@ -86,6 +86,46 @@ struct Dashboard {
   bool automatic;
   std::function<void(bool)> reload;
   ProjectScroll scroll;
+  int result = IDCANCEL;
+  RECT remembered{};
+  HWND tip = nullptr;
+  std::wstring hint;
+  string animated;
+  ULONGLONG started = 0;
+  void finish(int action) {
+    if (!automatic && !IsIconic(window))
+      GetWindowRect(window, &remembered);
+    result = action;
+    DestroyWindow(window);
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+  }
+  void tooltip(LPARAM point) {
+    auto hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, point);
+    if (HIWORD(hit) || LOWORD(hit) >= rows.size())
+      return;
+    auto &p = projects[rows[LOWORD(hit)]];
+    RECT area{};
+    GetClientRect(list, &area);
+    auto right = area.right - GET_X_LPARAM(point);
+    auto value = wide(p.name() + "  ·  " + p.key + ".json");
+    if (right <= scale(46))
+      value = L"项目详情与更多操作";
+    else if (!automatic && right <= scale(100) && p.config)
+      value = p.disabled ? L"启用自动检查" : L"关闭自动检查";
+    else if (GET_X_LPARAM(point) < scale(42) && p.available)
+      value = L"勾选参与本次更新";
+    else if (p.config)
+      value += L"\r\n" + (root / fs::u8path(p.config->main)).wstring();
+    if (hint == value)
+      return;
+    hint = value;
+    TOOLINFOW tool{sizeof(tool)};
+    tool.hwnd = window;
+    tool.uFlags = TTF_IDISHWND;
+    tool.uId = reinterpret_cast<UINT_PTR>(list);
+    tool.lpszText = hint.data();
+    SendMessageW(tip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
+  }
   static constexpr const wchar_t *filters[] = {
       L"全部项目", L"可更新", L"已忽略", L"已禁用", L"需要检查"};
   int filter = 0;
@@ -109,7 +149,7 @@ struct Dashboard {
       rebuild();
       scroll.scroll(top);
     } catch (const std::exception &e) {
-      MessageBoxW(window, wide(e.what()).c_str(), L"刷新失败", MB_ICONERROR);
+      ui::Notice{L"刷新失败", wide(e.what()), L""}.show(window);
     }
   }
   HWND window = nullptr, list = nullptr;
@@ -145,7 +185,8 @@ struct Dashboard {
     place(121, pad, scale(49), width - 2 * pad, scale(23));
     if (!automatic) {
       place(104, width - pad - scale(108), scale(20), scale(108), scale(34));
-      place(130, pad + scale(9), scale(84), width - 2 * pad - scale(170),
+      place(134, width - pad - scale(182), scale(83), scale(22), scale(22));
+      place(130, pad + scale(25), scale(84), width - 2 * pad - scale(210),
             scale(20));
       place(131, width - pad - scale(140), scale(79), scale(140), scale(30));
     }
@@ -306,7 +347,13 @@ struct Dashboard {
       RECT track{x, y - scale(10), x + scale(38), y + scale(10)};
       auto fill = p.disabled ? ui::muted : ui::accent;
       ui::box(dc, track, fill, fill, scale(20));
-      x += scale(p.disabled ? 3 : 21);
+      int offset = p.disabled ? 3 : 21;
+      if (animated == p.key) {
+        int remaining = 120 - int(GetTickCount64() - started);
+        if (remaining > 0)
+          offset += MulDiv(p.disabled ? 18 : -18, remaining, 120);
+      }
+      x += scale(offset);
       ui::box(dc, {x, y - scale(7), x + scale(14), y + scale(7)}, ui::white,
               ui::white, scale(14));
     }
@@ -349,8 +396,7 @@ struct Dashboard {
       if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", url.c_str(),
                                                   nullptr, nullptr,
                                                   SW_SHOWNORMAL)) <= 32)
-        MessageBoxW(window, L"无法打开工坊页面", L"VPK Updater",
-                    MB_ICONWARNING);
+        ui::Notice{L"无法打开工坊页面", url, L""}.show(window);
     }
     if (action == 3) {
       auto top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
@@ -365,17 +411,22 @@ struct Dashboard {
       rebuild();
       SendMessageW(list, LB_SETTOPINDEX, top, 0);
       if (automatic && rows.empty())
-        EndDialog(window, IDCANCEL);
+        finish(IDCANCEL);
     }
     if (action == 4 && p.config) {
       prefs[p.key]["disabled"] = !p.disabled;
+      animated = p.key;
       rescan(true);
+      started = GetTickCount64();
+      SetTimer(window, 42, 16, nullptr);
     }
   }
 };
 inline LRESULT CALLBACK projectList(HWND list, UINT msg, WPARAM w, LPARAM l,
                                     UINT_PTR, DWORD_PTR data) {
   auto &view = *reinterpret_cast<Dashboard *>(data);
+  if (msg == WM_MOUSEMOVE)
+    view.tooltip(l);
   if (msg == WM_MOUSEWHEEL) {
     view.scroll.turn(w);
     return 0;
@@ -427,6 +478,20 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
     view = reinterpret_cast<Dashboard *>(l);
     view->window = window;
     view->list = GetDlgItem(window, 101);
+    view->tip =
+        CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+                        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+                        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window,
+                        nullptr, GetModuleHandleW(nullptr), nullptr);
+    TOOLINFOW tool{sizeof(tool)};
+    tool.hwnd = window;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.uId = reinterpret_cast<UINT_PTR>(view->list);
+    tool.lpszText = const_cast<wchar_t *>(L"项目详情");
+    SendMessageW(view->tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+    SendMessageW(view->tip, TTM_SETMAXTIPWIDTH, 0, view->scale(480));
+    SetDlgItemTextW(window, 134, L"×");
+    ShowWindow(GetDlgItem(window, 134), SW_HIDE);
     view->scroll.list = view->list;
     view->scroll.bar = GetDlgItem(window, 133);
     SetWindowSubclass(view->scroll.bar, ProjectScroll::proc, 1,
@@ -447,10 +512,22 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
     }
     view->rebuild();
     view->layout(true);
-    return TRUE;
+    return !view->automatic;
   }
   if (!view)
     return FALSE;
+  if (msg == WM_TIMER && w == 42) {
+    if (GetTickCount64() - view->started >= 120) {
+      KillTimer(window, 42);
+      view->animated.clear();
+    }
+    InvalidateRect(view->list, nullptr, FALSE);
+    return TRUE;
+  }
+  if (msg == WM_CLOSE) {
+    view->finish(IDCANCEL);
+    return TRUE;
+  }
   if (msg == WM_GETMINMAXINFO) {
     auto info = reinterpret_cast<MINMAXINFO *>(l);
     info->ptMinTrackSize = {view->scale(464),
@@ -478,8 +555,16 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
       view->change();
     if (id == 131 && HIWORD(w) == BN_CLICKED)
       view->chooseFilter();
-    if (id == 130 && HIWORD(w) == EN_CHANGE)
+    if (id == 134) {
+      SetDlgItemTextW(window, 130, L"");
+      SetFocus(GetDlgItem(window, 130));
+    }
+    if (id == 130 && HIWORD(w) == EN_CHANGE) {
+      ShowWindow(GetDlgItem(window, 134),
+                 GetWindowTextLengthW(GetDlgItem(window, 130)) ? SW_SHOWNA
+                                                               : SW_HIDE);
       view->rebuild();
+    }
     if (id == 132) {
       bool select =
           std::any_of(view->rows.begin(), view->rows.end(), [&](size_t i) {
@@ -494,12 +579,12 @@ inline INT_PTR CALLBACK dialog(HWND window, UINT msg, WPARAM w, LPARAM l) {
       for (auto &p : view->projects)
         p.selected = false;
       view->change();
-      EndDialog(window, IDOK);
+      view->finish(IDOK);
     }
     if (id == 104)
       view->rescan(false);
     if (id == IDCANCEL)
-      EndDialog(window, id);
+      view->finish(id);
     return TRUE;
   }
   return FALSE;

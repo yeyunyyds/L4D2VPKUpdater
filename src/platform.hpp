@@ -13,5 +13,9 @@ string remote(Archive &, const Config &);
 bool idle(const std::vector<string> &);
 bool confirm(const string &);
 int recover();
-int install(const Config &, const fs::path &, const string &, const string &,
-            const fs::path &, const string &);
+struct RolledBack : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+void stage(const wchar_t *);
+int install(const Config &, Archive &, const string &, const fs::path &,
+            const string &);

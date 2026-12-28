@@ -3,6 +3,7 @@
 #include <sstream>
 #ifdef _WIN32
 #include <windows.h>
+#include <share.h>
 #endif
 void check(bool ok, const string &message) {
   if (!ok)
@@ -205,7 +206,7 @@ Config::Config(const Json &j) {
 }
 Archive::Archive(const fs::path &path) {
 #ifdef _WIN32
-  file = _wfopen(path.c_str(), L"rb");
+  file = _wfsopen(path.c_str(), L"rb", _SH_DENYWR);
 #else
   file = fopen(path.c_str(), "rb");
 #endif
@@ -251,16 +252,43 @@ string Archive::read(const string &name, size_t limit) {
         "CRC32 错误 " + name);
   return bytes;
 }
+void Archive::extract(const string &name, const fs::path &dest) {
+  auto i = index.at(name);
+  mz_zip_archive_file_stat stat{};
+  check(mz_zip_reader_file_stat(&zip, i, &stat) && !stat.m_is_directory &&
+            stat.m_uncomp_size <= (256u << 20),
+        "条目过大或无效 " + name);
+#ifdef _WIN32
+  auto out = _wfopen(dest.c_str(), L"wbx");
+#else
+  auto out = fopen(dest.c_str(), "wbx");
+#endif
+  check(out, "无法创建暂存文件 " + name);
+  bool ok = mz_zip_reader_extract_to_cfile(&zip, i, out, 0);
+  check(fclose(out) == 0 && ok && fs::file_size(dest) == stat.m_uncomp_size,
+        "提取或 CRC 校验失败 " + name);
+}
 Files Archive::expand(const Config &config) const {
   Files result;
+  std::set<string> paths;
   for (auto &[target, src] : config.files) {
     auto before = result.size();
-    for (auto &[name, i] : index) {
-      if (name.back() == '/' ||
-          (src.back() == '/' ? name.find(src) != 0 : name != src))
+    for (auto it = index.lower_bound(src); it != index.end(); ++it) {
+      auto &name = it->first;
+      if (src.back() == '/' ? name.compare(0, src.size(), src) != 0
+                            : name != src)
+        break;
+      if (name.back() == '/')
         continue;
       auto dest = pathName(target + name.substr(src.size()));
-      check(!overlap(result, {{dest, name}}), "目标冲突 " + dest);
+      auto key = fold(dest);
+      auto child = paths.lower_bound(key + "/");
+      check((child == paths.end() || child->find(key + "/") != 0) &&
+                paths.insert(key).second,
+            "目标冲突 " + dest);
+      for (auto pos = key.find('/'); pos != string::npos;
+           pos = key.find('/', pos + 1))
+        check(!paths.count(key.substr(0, pos)), "目录冲突 " + dest);
       result.emplace(dest, name);
     }
     check(result.size() > before, "缺少 " + src);

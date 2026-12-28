@@ -1,4 +1,5 @@
 #include "platform.hpp"
+#include "feedback.hpp"
 #include "projects.hpp"
 static std::wstring pending;
 #include <algorithm>
@@ -10,12 +11,17 @@ static std::vector<Handle> extra;
 static bool automatic = false, cancelled = false;
 static string session;
 static int status = 0;
+static ui::Progress *activeProgress = nullptr;
+static std::map<string, std::unique_ptr<Archive>> packages;
+void stage(const wchar_t *label) {
+  if (activeProgress)
+    activeProgress->update(label);
+}
 static void report(const string &message) {
-  MessageBoxW(nullptr, wide(message).c_str(), L"VPK Updater", MB_ICONERROR);
+  ui::Notice{L"更新遇到问题", wide(message), L""}.show();
 }
 bool confirm(const string &message) {
-  return MessageBoxW(nullptr, wide(message).c_str(), L"VPK Updater",
-                     MB_YESNO | MB_ICONQUESTION) == IDYES;
+  return ui::Notice{L"请确认操作", wide(message), L"确认"}.show();
 }
 static string identify(HANDLE process) {
   FILETIME created, exit, kernel, user;
@@ -98,6 +104,10 @@ static INT_PTR CALLBACK waiting(HWND window, UINT msg, WPARAM w, LPARAM l) {
 bool idle(const std::vector<string> &wait) {
   if (!busy(wait))
     return true;
+  // Release the ZIP read locks while the user is playing.
+  packages.clear();
+  if (activeProgress)
+    activeProgress->close();
   auto choice = DialogBoxParamW(nullptr, MAKEINTRESOURCEW(110), nullptr,
                                 waiting, reinterpret_cast<LPARAM>(&wait));
   check(choice == IDOK || choice == IDCANCEL, "无法确认进程退出");
@@ -193,6 +203,7 @@ static Projects scan(Json &prefs, Projects *previous = nullptr) {
       }
   std::map<string, std::unique_ptr<Archive>> archives;
   std::map<string, string> hashes;
+  std::map<std::pair<string, string>, string> versions;
   for (size_t i = 0; i < projects.size(); ++i) {
     auto &p = projects[i];
     if (previous) {
@@ -236,7 +247,11 @@ static Projects scan(Json &prefs, Projects *previous = nullptr) {
       auto &archive = archives[c.id];
       if (!archive)
         archive = std::make_unique<Archive>(p.package);
-      p.candidate = remote(*archive, c);
+      auto &cached = versions[{
+          c.id, c.addon ? "addon" : (c.text ? "text:" : "pe:") + c.source}];
+      if (cached.empty())
+        cached = remote(*archive, c);
+      p.candidate = cached;
       if (!newer(p.candidate, p.installed)) {
         p.label = "无更新";
         continue;
@@ -259,6 +274,82 @@ static Projects scan(Json &prefs, Projects *previous = nullptr) {
     }
   }
   return projects;
+}
+static int batch(Projects &projects) {
+  std::vector<Project *> todo;
+  for (auto &p : projects)
+    if (p.selected && p.available)
+      todo.push_back(&p);
+  const size_t total = todo.size();
+  size_t succeeded = 0;
+  std::vector<string> skipped;
+  while (!todo.empty()) {
+    ui::Progress progress;
+    progress.total = todo.size();
+    std::vector<Project *> failed;
+    string errors;
+    int code = 0;
+    for (auto p : todo) {
+      if (cancelled || code == 5 ||
+          (code && !failed.empty() && failed.back()->config->stop)) {
+        skipped.push_back(p->name());
+        continue;
+      }
+      ++progress.current;
+      pending = wide(p->name() + "   " + p->installed + " → " + p->candidate);
+      progress.name = pending;
+      activeProgress = &progress;
+      stage(L"正在校验更新");
+      try {
+        check(load(p->file) == p->configText &&
+                  installedVersion(local(p->config->main), p->config->text) ==
+                      p->installed,
+              "配置或本地版本已变化，请重新检查");
+        auto &archive = packages[p->config->id];
+        if (!archive) {
+          auto opened = std::make_unique<Archive>(p->package);
+          check(digest(p->package) == p->hash, "工坊包已变化，请重新检查");
+          archive = std::move(opened);
+        }
+        stage(L"正在准备文件");
+        auto result =
+            install(*p->config, *archive, p->candidate, p->file, p->configText);
+        if (cancelled)
+          skipped.push_back(p->name());
+        else if (result == 0)
+          ++succeeded;
+        else
+          throw std::runtime_error("安装未完成");
+      } catch (const std::exception &e) {
+        failed.push_back(p);
+        int failure = fs::exists(home / "transactions" / "active") ? 5
+                      : dynamic_cast<const RolledBack *>(&e)       ? 4
+                                                                   : 3;
+        code = std::max(code, failure);
+        errors += p->name() + "    " + e.what() + "\r\n";
+      }
+    }
+    activeProgress = nullptr;
+    packages.clear();
+    progress.close();
+    if (!code && skipped.empty())
+      return 0;
+    string summary = "共 " + std::to_string(total) + " 项，成功 " +
+                     std::to_string(succeeded) + " 项，失败 " +
+                     std::to_string(failed.size()) + " 项，跳过 " +
+                     std::to_string(skipped.size()) + " 项。\r\n\r\n" + errors;
+    for (auto &name : skipped)
+      summary += "已跳过    " + name + "\r\n";
+    if (code == 5)
+      summary += "\r\n请重新打开更新器，优先恢复未完成的安装。";
+    bool retry = code && code != 5 && !cancelled;
+    if (!ui::Notice{L"更新结果", wide(summary), retry ? L"重试失败项目" : L""}
+             .show() ||
+        !retry)
+      return code;
+    todo = std::move(failed);
+  }
+  return 0;
 }
 static int run() {
   auto file = home / "preferences.json";
@@ -291,31 +382,52 @@ static int run() {
                  }};
   if (!automatic || std::any_of(projects.begin(), projects.end(),
                                 [](auto &p) { return p.available; })) {
-    action = int(DialogBoxParamW(nullptr, MAKEINTRESOURCEW(100), nullptr,
-                                 dialog, reinterpret_cast<LPARAM>(&view)));
-    check(action != -1, "界面初始化失败");
+    auto hwnd = CreateDialogParamW(nullptr, MAKEINTRESOURCEW(100), nullptr,
+                                   dialog, reinterpret_cast<LPARAM>(&view));
+    check(hwnd != nullptr, "界面初始化失败");
+    if (!automatic && data.contains("window")) {
+      auto &pos = data["window"];
+      if (pos.is_array() && pos.size() == 4 &&
+          std::all_of(pos.begin(), pos.end(),
+                      [](const Json &v) { return v.is_number_integer(); })) {
+        POINT point{pos[0].get<LONG>(), pos[1].get<LONG>()};
+        MONITORINFO info{sizeof(info)};
+        if (GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST),
+                            &info)) {
+          auto area = info.rcWork;
+          auto width =
+              std::min(area.right - area.left,
+                       std::max<LONG>(view.scale(464), pos[2].get<LONG>()));
+          auto height =
+              std::min(area.bottom - area.top,
+                       std::max<LONG>(view.scale(340), pos[3].get<LONG>()));
+          SetWindowPos(hwnd, nullptr,
+                       std::clamp(point.x, area.left, area.right - width),
+                       std::clamp(point.y, area.top, area.bottom - height),
+                       width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+      }
+    }
+    ShowWindow(hwnd, automatic ? SW_SHOWNOACTIVATE : SW_SHOW);
+    if (automatic) {
+      FLASHWINFO flash{sizeof(flash), hwnd, FLASHW_TRAY, 3, 0};
+      FlashWindowEx(&flash);
+    }
+    MSG msg{};
+    while (IsWindow(hwnd) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+      if (!IsDialogMessageW(hwnd, &msg)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
+    }
+    action = view.result;
+    auto r = view.remembered;
+    if (r.right > r.left)
+      data["window"] = {r.left, r.top, r.right - r.left, r.bottom - r.top};
   }
   persist();
   if (action == IDOK)
-    for (auto &p : projects)
-      if (p.selected && p.available) {
-        int result = 0;
-        try {
-          check(load(p.file) == p.configText && digest(p.package) == p.hash &&
-                    installedVersion(local(p.config->main), p.config->text) ==
-                        p.installed,
-                "配置、安装或包已变化，请重新检查");
-          pending = wide(p.name() + "   " + p.installed + " → " + p.candidate);
-          result = install(*p.config, p.package, p.hash, p.candidate, p.file,
-                           p.configText);
-        } catch (const std::exception &e) {
-          report(p.key + "\n" + e.what());
-          result = fs::exists(home / "transactions" / "active") ? 5 : 3;
-        }
-        status = std::max(status, result);
-        if (cancelled || result == 5 || (result && p.config->stop))
-          break;
-      }
+    status = std::max(status, batch(projects));
   if (automatic && !session.empty() && !status && !cancelled) {
     data["session"] = session;
     save(file, data.dump(2));
