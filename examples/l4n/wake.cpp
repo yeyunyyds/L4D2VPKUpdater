@@ -20,7 +20,7 @@ void launch(const fs::path &root) {
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
   } else {
-    OutputDebugStringW(L"[L4NWake] Cannot start Updater.exe\n");
+    OutputDebugStringW(L"[VPKUpdaterLauncher] Cannot start Updater.exe\n");
   }
 }
 
@@ -67,14 +67,14 @@ DWORD WINAPI worker(void *module) {
   try {
     watch();
   } catch (...) {
-    OutputDebugStringW(L"[L4NWake] Workshop check stopped\n");
+    OutputDebugStringW(L"[VPKUpdaterLauncher] Workshop check stopped\n");
   }
   FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 
 class Wake final : public IL4NPlugin {
 public:
-  const char *GetName() override { return "L4N Updater Wake"; }
+  const char *GetName() override { return "VPKUpdaterLauncher"; }
   const char *GetVersion() override { return "1.0"; }
   void OnGameLaunch() override {
     if (InterlockedExchange(&started, 1))

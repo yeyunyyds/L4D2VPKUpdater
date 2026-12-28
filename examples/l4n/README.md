@@ -1,10 +1,10 @@
 # L4N 唤醒示例
 
-适用于 32 位 L4N 接口 v2。无需 PluginCore。将 L4NWake.dll 放入已有的 L4N 安装目录，游戏根目录布局如下。
+适用于 32 位 L4N 接口 v2。无需 PluginCore。将 VPKUpdaterLauncher.dll 放入已有的 L4N 安装目录，游戏根目录布局如下。
 
 ```text
 left4dead2.exe
-bin/neko/plugins/L4NWake.dll
+bin/neko/plugins/VPKUpdaterLauncher.dll
 VPKUpdater/Updater.exe
 VPKUpdater/config/项目名.json
 left4dead2/addons/workshop/数字ID.vpk
@@ -30,6 +30,6 @@ cmake --build wake --config Release
 ctest --test-dir wake -C Release --output-on-failure
 ```
 
-仅复制 wake/Release/L4NWake.dll。测试在构建目录生成模拟游戏及模拟更新器，请勿将构建目录设为实际游戏目录。GitHub Actions 的 L4NWake-Win32 产物仅包含插件。
+仅复制 wake/Release/VPKUpdaterLauncher.dll。测试在构建目录生成模拟游戏及模拟更新器，请勿将构建目录设为实际游戏目录。GitHub Actions 的 VPKUpdaterLauncher-Win32 产物仅包含插件。
 
 接口来自 [Sisurtic/L4N-Plugins](https://github.com/Sisurtic/L4N-Plugins/blob/a0659bb5fbf2a690fec105342389611d6b7b26b3/include/l4n_plugin.h)，使用 [MIT 许可](vendor/LICENSE)。

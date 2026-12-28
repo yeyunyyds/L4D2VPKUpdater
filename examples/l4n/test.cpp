@@ -22,11 +22,12 @@ int wmain(int argc, wchar_t **argv) {
   fs::remove(root / "received");
   fs::remove(workshop / "extra.txt");
   std::ofstream(workshop / "123.vpk") << "fixture";
-  auto dll = LoadLibraryW((root / "L4NWake.dll").c_str());
+  auto dll = LoadLibraryW((root / "VPKUpdaterLauncher.dll").c_str());
   if (!dll) return 2;
   auto get = reinterpret_cast<GetL4NPluginInstanceFunc>(
       GetProcAddress(dll, "GetL4NPluginInstance"));
   if (!get || get()->GetInterfaceVersion() != 2) return 3;
+  if (std::string(get()->GetName()) != "VPKUpdaterLauncher") return 6;
   get()->OnGameLaunch();
   get()->OnGameLaunch();
   FreeLibrary(dll);
