@@ -30,6 +30,18 @@ int main() {
     reject([&] { pathName(s); });
   auto j = parse(
       R"({"name":"Demo","workshopId":"123","files":[{"source":"x","target":"demo.exe"},{"source":"data/","target":"assets/"}]})");
+  expect(textVersion("\xef\xbb\xbf" "2.0.1\r\n") == "2.0.1.0");
+  expect(textVersion("2\n") == "2.0.0.0");
+  for (string bad : {"", "v2", "2\n3", "2\n\n", "2.0-rc", "65536"})
+    reject([&] { textVersion(bad); });
+  reject([] { textVersion(string(129, '0')); });
+  auto marker = j;
+  marker["files"][0]["target"] = "bin/VERSION";
+  marker["version"] = {{"type", "versionFile"}, {"local", "bin/VERSION"}};
+  Config parsed(marker);
+  expect(parsed.text && parsed.source == "x");
+  marker["version"]["local"] = "assets/";
+  reject([&] { Config bad(marker); });
   Config config(j);
   expect(config.main == "demo.exe" && config.rollback && !config.stop);
   expect(overlap(config.files, {{"ASSETS/icon", "x"}}));

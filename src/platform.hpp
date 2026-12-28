@@ -8,7 +8,7 @@ fs::path local(const string &);
 string load(const fs::path &);
 string digest(const fs::path &);
 void save(const fs::path &, const string &);
-string pe(const fs::path &);
+string installedVersion(const fs::path &, bool text);
 string remote(Archive &, const Config &);
 bool idle(const std::vector<string> &);
 bool confirm(const string &);

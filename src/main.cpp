@@ -342,7 +342,7 @@ static Projects scan(Json &prefs) {
           prefs[p.key]["disabled"] = true;
         continue;
       }
-      p.installed = pe(main);
+      p.installed = installedVersion(main, c.text);
 
       p.package = local("left4dead2/addons/workshop/" + c.id + ".vpk");
       if (!fs::exists(p.package)) {
@@ -417,7 +417,7 @@ static int run() {
           int result = 0;
           try {
             check(load(p.file) == p.configText && digest(p.package) == p.hash &&
-                      pe(local(p.config->main)) == p.installed,
+                      installedVersion(local(p.config->main), p.config->text) == p.installed,
                   "配置、安装或包已变化，请重新检查");
             result = install(*p.config, p.package, p.hash, p.candidate, p.file,
                              p.configText);

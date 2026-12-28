@@ -82,6 +82,17 @@ string version(string s) {
   return std::to_string(v[0]) + "." + std::to_string(v[1]) + "." +
          std::to_string(v[2]) + "." + std::to_string(v[3]);
 }
+string textVersion(string s) {
+  check(s.size() <= 128, "版本文件过大");
+  if (s.compare(0, 3, "\xef\xbb\xbf") == 0)
+    s.erase(0, 3);
+  if (!s.empty() && s.back() == '\n') {
+    s.pop_back();
+    if (!s.empty() && s.back() == '\r')
+      s.pop_back();
+  }
+  return version(s);
+}
 bool newer(string a, string b) { return components(a) > components(b); }
 string addonVersion(string text) {
   if (text.compare(0, 3, "\xef\xbb\xbf") == 0)
@@ -164,12 +175,14 @@ Config::Config(const Json &j) {
     fields(v, {"local", "remote", "type"});
     main = v.at("local").get<string>();
     addon = v.at("type") == "addonVersion";
-    check(addon || v.at("type") == "fileVersion", "未知版本类型");
+    text = v.at("type") == "versionFile";
+    check(text || addon || v.at("type") == "fileVersion", "未知版本类型");
     if (v.contains("remote"))
       check(!addon && v.at("remote") == files.at(main), "remote 与映射不符");
   }
   auto ext = fold(fs::u8path(main).extension().u8string());
-  check(files.count(main) && (ext == ".exe" || ext == ".dll"),
+  check(files.count(main) && main.back() != '/' &&
+            (text || ext == ".exe" || ext == ".dll"),
         "缺少显式版本主文件");
   source = files.at(main);
   if (j.contains("checksum"))

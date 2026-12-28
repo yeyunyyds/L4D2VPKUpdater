@@ -12,12 +12,13 @@ Json parse(const string &);
 string fold(string);
 string pathName(string, bool local = true);
 string version(string);
+string textVersion(string);
 bool newer(string, string);
 string addonVersion(string);
 Files checksums(string);
 struct Config {
   string name, id, main, source, checksum;
-  bool addon = false, rollback = true, stop = false;
+  bool text = false, addon = false, rollback = true, stop = false;
   Files files;
   std::vector<string> wait;
   explicit Config(const Json &);

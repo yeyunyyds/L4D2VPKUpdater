@@ -30,3 +30,19 @@
 source 与 checksum 相对 ZIP 根目录，target、local、waitFor 相对游戏根目录。目录两端须以 / 结尾，递归覆盖同名文件，保留其他文件。禁止路径越界、链接逃逸、写入 VPKUpdater 和目标重叠。目标名保留波浪号以防短路径别名。
 
 waitFor 追加需要等待的 EXE。默认开启回滚，关闭时失败可能留下部分安装。onFailure 默认 continue，可设 stop 停止后续项目。待恢复事务会阻止继续写入。
+
+## 独立版本文件
+
+当 PE 固定版本无法反映项目版本时，可以使用 versionFile。示例中的 VERSION 仅含一行 2.0.0，升级包中可写 2.0.1。local 必须指向单个显式映射，remote 默认使用对应 source。更新器最后写入 VERSION。手动更换程序时请同步替换 VERSION。
+
+```json
+{
+  "name": "MyPlugin",
+  "workshopId": "1234567890",
+  "version": {"type": "versionFile", "local": "plugins/MyPlugin/VERSION"},
+  "files": [
+    {"source": "MyPlugin.dll", "target": "plugins/MyPlugin.dll"},
+    {"source": "VERSION", "target": "plugins/MyPlugin/VERSION"}
+  ]
+}
+```

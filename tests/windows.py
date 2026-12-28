@@ -125,3 +125,23 @@ with tempfile.TemporaryDirectory(prefix="L4D2 测试 ") as tmp, ExitStack() as s
     assert recovery.wait(10) == 0
     assert (root / "data.bin").read_bytes() == b"original"
     assert not tx.exists()
+
+    # Both binaries have the same PE version. Only the marker advances.
+    marker = root / "VERSION"
+    marker.write_bytes(b"2.0.0\n")
+    conf = root / "bridge.conf"
+    conf.write_bytes(b"custom")
+    config = {"name": "Bridge", "workshopId": "123",
+              "version": {"type": "versionFile", "local": "VERSION"},
+              "files": [{"source": p, "target": p} for p in ("VERSION", "bridge.exe")]}
+    (updater.parent / "config/bridge.json").write_text(json.dumps(config), encoding="utf8")
+    with zipfile.ZipFile(root / "left4dead2/addons/workshop/123.vpk", "w") as z:
+        z.writestr("VERSION", b"2.0.1\n")
+        z.writestr("bridge.exe", game.read_bytes() + b"updated")
+        z.writestr("bridge.conf", b"default")
+    manual = launch(updater)
+    click(manual, 1)
+    assert manual.wait(10) == 0
+    assert marker.read_bytes() == b"2.0.1\n"
+    assert target.read_bytes() == game.read_bytes() + b"updated"
+    assert conf.read_bytes() == b"custom"

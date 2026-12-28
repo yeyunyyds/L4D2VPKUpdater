@@ -69,7 +69,7 @@ void save(const fs::path &path, const string &text) {
   check(ok, "写入失败 " + temp.u8string());
   moveFile(temp, path);
 }
-string pe(const fs::path &file) {
+static string pe(const fs::path &file) {
   DWORD unused = 0;
   auto size = GetFileVersionInfoSizeW(file.c_str(), &unused);
   check(size && size <= 16 * 1024 * 1024, "无 PE 版本 " + file.u8string());
@@ -87,7 +87,15 @@ string pe(const fs::path &file) {
          std::to_string(HIWORD(v.dwFileVersionLS)) + "." +
          std::to_string(LOWORD(v.dwFileVersionLS));
 }
+string installedVersion(const fs::path &file, bool text) {
+  if (!text)
+    return pe(file);
+  check(fs::file_size(file) <= 128, "版本文件过大");
+  return textVersion(load(file));
+}
 string remote(Archive &archive, const Config &config) {
+  if (config.text)
+    return textVersion(archive.read(config.source, 128));
   if (config.addon)
     return addonVersion(archive.read("addoninfo.txt", 65536));
   auto probe = home / "probe.bin";
@@ -140,7 +148,8 @@ static void apply(Json &journal, bool undo) {
     check(digest(dest) == wanted, "安装校验失败");
   }
   if (!undo)
-    check(pe(local(journal.at("main"))) == journal.at("version"),
+    check(installedVersion(local(journal.at("main")), journal.value("text", false)) ==
+              journal.at("version"),
           "安装版本不一致");
   save(dir / "done", "1");
 }
@@ -171,6 +180,7 @@ int install(const Config &config, const fs::path &package, const string &hash,
   Json journal = {{"wait", config.wait},
                   {"rollback", config.rollback},
                   {"main", config.main},
+                  {"text", config.text},
                   {"version", expected},
                   {"files", Json::array()}};
   try {
@@ -197,8 +207,9 @@ int install(const Config &config, const fs::path &package, const string &hash,
         auto dest = local(target);
         auto before = digest(dest);
         if (target == config.main)
-          check(!before.empty() && newer(expected, pe(dest)) &&
-                    pe(staged) == expected,
+          check(!before.empty() &&
+                    newer(expected, installedVersion(dest, config.text)) &&
+                    installedVersion(staged, config.text) == expected,
                 "版本已变化");
         required += fs::file_size(staged);
         journal["files"].push_back(
